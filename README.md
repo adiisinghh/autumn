@@ -69,7 +69,7 @@ installers and the update metadata:
 |---|---|
 | **Windows** | [`Autumn-1.0.0-x64.exe`](https://github.com/adiisinghh/autumn/releases/latest) — the NSIS installer (a setup wizard, no admin rights needed) |
 | **macOS** | [`Autumn-1.0.0-x64.dmg`](https://github.com/adiisinghh/autumn/releases/latest) — drag it into your Applications |
-| **Linux** | [`Autumn-1.0.0-x64.AppImage`](https://github.com/adiisinghh/autumn/releases/latest) — make it executable and run it |
+| **Linux** | [`Autumn-1.0.0-x86_64.AppImage`](https://github.com/adiisinghh/autumn/releases/latest) — make it executable and run it |
 
 All of them are on the [releases page](https://github.com/adiisinghh/autumn/releases/latest).
 
