@@ -27,8 +27,11 @@ namespace, and the Studio tab (5.2–5.8, first pass) shows and drives the live
 state of every subsystem — the voice pack, the memory provider, the storage
 sidecar, the team, the session library and the projects.
 
-**Next:** the project switcher's routes, the memory grant controls, and the
-voice setup wizard's real Parakeet path.
+**Done since:** the memory grant controls (recall-only ⇄ contribute, per
+agent) and the voice setup wizard's real Parakeet path — the wizard no longer
+claims "on-device" while using the browser's engine.
+
+**Next:** the project switcher's routes.
 
 The backend is finished; the app does not show most of it. Today the sidebar
 has six tabs (resources, skills, backends, design, chat, notifications) and the
