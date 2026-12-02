@@ -104,3 +104,93 @@ test("without a bridge the finder fails loudly — it never falls back to HTTP",
     return true;
   });
 });
+
+// ---------------------------------------------------------------------------
+// the Studio surfaces (Wave 5): every subsystem goes through the facade too
+// ---------------------------------------------------------------------------
+
+test("every Studio subsystem is callable through the facade", async () => {
+  const calls = [];
+  const member = (id) => (params) => {
+    calls.push({ id, params });
+    return Promise.resolve({ ok: true, result: {} });
+  };
+  global.window = {
+    autumn: {
+      projects: {
+        recents: member("projects.recents"), open: member("projects.open"),
+        create: member("projects.create"), clone: member("projects.clone"),
+        scanRoutes: member("projects.scanRoutes"), forgetRecent: member("projects.forgetRecent"),
+      },
+      storage: {
+        ensure: member("storage.ensure"), remotes: member("storage.remotes"),
+        connect: member("storage.connect"), disconnect: member("storage.disconnect"),
+        list: member("storage.list"), importToLibrary: member("storage.importToLibrary"),
+      },
+      supermemory: {
+        status: member("supermemory.status"), connectApiKey: member("supermemory.connectApiKey"),
+        signOut: member("supermemory.signOut"), selectSpace: member("supermemory.selectSpace"),
+        grant: member("supermemory.grant"), revoke: member("supermemory.revoke"),
+      },
+      autopilot: {
+        snapshot: member("autopilot.snapshot"), start: member("autopilot.start"),
+        stop: member("autopilot.stop"), retryMember: member("autopilot.retryMember"),
+        stopMember: member("autopilot.stopMember"), releaseTerminal: member("autopilot.releaseTerminal"),
+        onChanged: () => () => {},
+      },
+      sessions: {
+        library: member("sessions.library"), list: member("sessions.list"),
+        search: member("sessions.search"), importLibrary: member("sessions.importLibrary"),
+        read: member("sessions.read"), importSession: member("sessions.importSession"),
+        importedList: member("sessions.importedList"),
+      },
+      voice: {
+        voicePack: member("voice.voicePack"), parakeet: member("voice.parakeet"),
+        onPackProgress: () => () => {},
+      },
+    },
+  };
+  await api.projects.recents();
+  await api.projects.open({ path: "/p" });
+  await api.projects.create({ name: "n" });
+  await api.projects.clone({ url: "u" });
+  await api.projects.scanRoutes({ path: "/p" });
+  await api.projects.forget({ path: "/p" });
+  await api.storage.ensure();
+  await api.storage.remotes();
+  await api.storage.connect({ remote: "x", type: "drive" });
+  await api.storage.disconnect({ remote: "x" });
+  await api.storage.list({ remote: "x", path: "y" });
+  await api.storage.importToLibrary({ remote: "x", path: "y", targetDir: "/t" });
+  await api.memory.status();
+  await api.memory.connectApiKey({ apiKey: "sm_1234567890" });
+  await api.memory.signOut();
+  await api.memory.selectSpace({ containerTag: "team" });
+  await api.memory.grant({ canvasId: "c", nodeId: "n", intentId: "i", access: "recall" });
+  await api.memory.revoke({ canvasId: "c", nodeId: "n" });
+  await api.autopilot.snapshot();
+  await api.autopilot.start({});
+  await api.autopilot.stop({ operationId: "o" });
+  await api.autopilot.retryMember({ operationId: "o", nodeId: "n" });
+  await api.autopilot.stopMember({ operationId: "o", nodeId: "n" });
+  await api.autopilot.releaseTerminal({ operationId: "o", nodeId: "n" });
+  await api.sessions.library();
+  await api.sessions.list();
+  await api.sessions.search({ pattern: "x" });
+  await api.sessions.importLibrary();
+  await api.sessions.read({ sessionId: "s" });
+  await api.sessions.importSession({ canvasId: "c", externalId: "e" });
+  await api.voicePack.status();
+  await api.voicePack.prepare();
+  await api.voicePack.retry();
+  await api.voicePack.delete();
+  await api.voicePack.parakeet();
+
+  assert.equal(calls.length, 35, "every Studio action went through the facade");
+  for (const c of calls) {
+    assert.ok(
+      manifest.bridge.namespaces[c.id.split(".")[0]]?.includes(c.id.split(".")[1]),
+      `${c.id} is in the contract`,
+    );
+  }
+});

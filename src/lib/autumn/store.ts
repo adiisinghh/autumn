@@ -456,7 +456,7 @@ export interface AutumnStore {
   // ---- Phase 2: left sidebar / backgrounds / voice / apps / finder ----
   // Left sidebar (6 tabs: Resources/Skills/Backends/Design/Chat/Notifications)
   leftSidebarOpen: boolean;
-  leftSidebarTab: "resources" | "skills" | "backends" | "design" | "chat" | "notifications";
+  leftSidebarTab: "resources" | "studio" | "skills" | "backends" | "design" | "chat" | "notifications";
   // Right panel collapse (Tasks / Bus / Stats sidebar)
   rightPanelOpen: boolean;
   // Resources — project context files shared with all agents
@@ -487,7 +487,7 @@ export interface AutumnStore {
 
   setLeftSidebarOpen: (v: boolean) => void;
   toggleLeftSidebar: () => void;
-  setLeftSidebarTab: (t: "resources" | "skills" | "backends" | "design" | "chat" | "notifications") => void;
+  setLeftSidebarTab: (t: "resources" | "studio" | "skills" | "backends" | "design" | "chat" | "notifications") => void;
   // Right panel collapse
   setRightPanelOpen: (v: boolean) => void;
   toggleRightPanel: () => void;

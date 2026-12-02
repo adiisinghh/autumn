@@ -197,6 +197,53 @@ export const api = {
     mkdir: (p: { parentDir: string; name: string }) => call<{ path: string }>("fs.mkdir", p as Params),
   },
 
+  /** Wave-5 surfaces: the projects, the storage, the memory, the team, the sessions, the voice. */
+  projects: {
+    recents: () => call<{ recents: Array<{ path: string; name: string; kind: string; lastOpenedAt: number; missing?: boolean }> }>("projects.recents", {}),
+    open: (p: { path: string }) => call<{ project: Record<string, unknown> }>("projects.open", p as Params),
+    create: (p: { name: string; parent?: string; kind?: string }) => call<{ path: string }>("projects.create", p as Params),
+    clone: (p: { url: string; name?: string; parent?: string }) => call<{ path: string }>("projects.clone", p as Params),
+    scanRoutes: (p: { path: string; framework?: string }) => call<{ routes: Array<{ routePath: string; filePath: string }> }>("projects.scanRoutes", p as Params),
+    forget: (p: { path: string }) => call<{ ok: boolean }>("projects.forgetRecent", p as Params),
+  },
+
+  storage: {
+    ensure: () => call<{ ready: boolean; path?: string; version?: string; verified?: boolean; reason?: string }>("storage.ensure", {}),
+    remotes: () => call<Array<{ name: string; type: string }>>("storage.remotes", {}),
+    connect: (p: { remote: string; type?: string }) => call<{ status: string; remote: string; url?: string }>("storage.connect", p as Params),
+    disconnect: (p: { remote: string }) => call<{ disconnected: boolean }>("storage.disconnect", p as Params),
+    list: (p: { remote: string; path?: string }) => call<Array<{ name: string; path: string; isDirectory: boolean; size?: number }>>("storage.list", p as Params),
+    importToLibrary: (p: { remote: string; path?: string; targetDir: string }) => call<{ path: string; bytes: number }>("storage.importToLibrary", p as Params),
+  },
+
+  memory: {
+    status: () => call<Record<string, unknown>>("supermemory.status", {}),
+    connectApiKey: (p: { apiKey: string; endpoint?: string }) => call<Record<string, unknown>>("supermemory.connectApiKey", p as Params),
+    signOut: () => call<{ ok: boolean }>("supermemory.signOut", {}),
+    selectSpace: (p: { containerTag: string }) => call<Record<string, unknown>>("supermemory.selectSpace", p as Params),
+    grant: (p: { canvasId: string; nodeId: string; intentId: string; access: "recall" | "recall-and-contribute" }) => call<Record<string, unknown>>("supermemory.grant", p as Params),
+    revoke: (p: { canvasId: string; nodeId: string }) => call<Record<string, unknown>>("supermemory.revoke", p as Params),
+  },
+
+  autopilot: {
+    snapshot: (p: { operationId?: string; canvasId?: string } = {}) => call<Record<string, unknown> | null>("autopilot.snapshot", p as Params),
+    start: (p: Record<string, unknown>) => call<Record<string, unknown>>("autopilot.start", p as Params),
+    stop: (p: { operationId: string }) => call<Record<string, unknown>>("autopilot.stop", p as Params),
+    retryMember: (p: { operationId: string; nodeId: string }) => call<Record<string, unknown>>("autopilot.retryMember", p as Params),
+    stopMember: (p: { operationId: string; nodeId: string }) => call<Record<string, unknown>>("autopilot.stopMember", p as Params),
+    releaseTerminal: (p: { operationId: string; nodeId: string }) => call<Record<string, unknown>>("autopilot.releaseTerminal", p as Params),
+    onChanged: (cb: (snapshot: unknown) => void) => subscribe("autopilot.onChanged", cb),
+  },
+
+  voicePack: {
+    status: () => call<Record<string, unknown>>("voice.voicePack", { action: "status" }),
+    prepare: () => call<Record<string, unknown>>("voice.voicePack", { action: "prepare" }),
+    retry: () => call<Record<string, unknown>>("voice.voicePack", { action: "retry" }),
+    delete: () => call<Record<string, unknown>>("voice.voicePack", { action: "delete" }),
+    parakeet: () => call<Record<string, unknown>>("voice.parakeet", { action: "status" }),
+    onProgress: (cb: (status: unknown) => void) => subscribe("voice.onPackProgress", cb),
+  },
+
   /** route: GET/POST /api/terminal → terminal.* + terminal.onData events */
   terminal: {
     start: (p: { node: string; dir?: string; harness?: string; task?: string; canvas?: string }) =>
@@ -324,12 +371,18 @@ export const api = {
       call<{ ok: true; path: string; bytes: number }>("files.write", p as Params),
   },
 
-  /** Wave-1: sessions (electron/backend/sessions.ts) */
+  /** Wave-1: sessions (electron/backend/sessions.ts) + Wave-5: the library */
   sessions: {
     read: (p: { sessionId: string }) =>
       call<{ id: string; engine: string; title: string; messages: unknown[] }>("sessions.read", p as Params),
     importedList: (p: { canvasId: string }) =>
       call<{ sessions: { id: string; title: string; engine: string }[] }>("sessions.importedList", p as Params),
+    library: () => call<{ sessions: unknown[]; warnings?: string[] }>("sessions.library", {}),
+    list: (p: { engine?: string } = {}) => call<unknown[]>("sessions.list", p as Params),
+    search: (p: { pattern: string }) => call<unknown[]>("sessions.search", p as Params),
+    importLibrary: () => call<{ imported: number; total: number; warnings: string[] }>("sessions.importLibrary", {}),
+    importSession: (p: { canvasId: string; externalId: string; engine?: string }) =>
+      call<{ sessionId: string }>("sessions.importSession", p as Params),
   },
 };
 
