@@ -101,6 +101,10 @@ export function StudioTab() {
   const canvasId = useAutumnStore((s) => s.canvasId);
   const selectedNodeId = useAutumnStore((s) => s.selectedNodeId);
   const [access, setAccess] = useState<"recall" | "recall-and-contribute">("recall");
+  // The storage remotes and the team's members, read through the facade.
+  const [remotes, setRemotes] = useState<Array<{ name: string; type: string }>>([]);
+  const [members, setMembers] = useState<Array<{ nodeId: string; role?: string; status?: string }>>([]);
+  const [remoteName, setRemoteName] = useState("");
 
   /** Read the live state of every subsystem through the facade. */
   const refresh = useCallback(async () => {
@@ -117,6 +121,22 @@ export function StudioTab() {
       const r = results[i];
       return r.status === "fulfilled" ? (r.value as T) : null;
     };
+
+    // The remotes and the members are only readable when their subsystem
+    // is up — an honest error is fine, a fake list is not.
+    if (settled<{ ready: boolean }>(2)?.ready) {
+      try {
+        setRemotes(await api.storage.remotes());
+      } catch {
+        setRemotes([]);
+      }
+    }
+    const snapshot = settled<Record<string, any> | null>(3);
+    setMembers(
+      Array.isArray(snapshot?.members)
+        ? (snapshot.members as Array<{ nodeId: string; role?: string; status?: string }>)
+        : [],
+    );
 
     const v = settled<Record<string, any>>(0);
     setVoice(
@@ -338,6 +358,58 @@ export function StudioTab() {
       </Section>
 
       <Section icon={HardDrive} title="Cloud storage" state={storage}>
+        {remotes.length > 0 && (
+          <div className="space-y-1">
+            {remotes.map((r) => (
+              <div key={r.name} className="flex items-center gap-2 text-[10px] font-mono">
+                <Cloud className="size-3 text-muted-foreground shrink-0" />
+                <span className="flex-1 truncate">{r.name}</span>
+                <span className="text-muted-foreground/70">{r.type}</span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-5 px-1.5 text-[9px] text-rose-300"
+                  disabled={busy === `disconnect:${r.name}`}
+                  onClick={() =>
+                    void act(
+                      `disconnect:${r.name}`,
+                      () => api.storage.disconnect({ remote: r.name }),
+                      `${r.name} was disconnected`,
+                    )
+                  }
+                >
+                  remove
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+        {storage.status === "ready" && (
+          <div className="flex gap-1.5">
+            <input
+              value={remoteName}
+              onChange={(e) => setRemoteName(e.target.value)}
+              placeholder="remote name"
+              className="h-7 min-w-0 flex-1 rounded-md border border-border/60 bg-background/60 px-2 font-mono text-[10px] outline-none"
+              spellCheck={false}
+            />
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 text-[11px] shrink-0"
+              disabled={busy === "connect" || remoteName.trim().length === 0}
+              onClick={() =>
+                void act(
+                  "connect",
+                  () => api.storage.connect({ remote: remoteName.trim(), type: "drive" }),
+                  `The browser opened for ${remoteName.trim()} — finish the sign-in there`,
+                )
+              }
+            >
+              Connect
+            </Button>
+          </div>
+        )}
         {storage.status === "absent" && (
           <Button
             size="sm"
@@ -358,15 +430,54 @@ export function StudioTab() {
             Ask the Commander to plan a team — each member runs as a real agent in its own terminal.
           </p>
         ) : teamId ? (
-          <Button
-            size="sm"
-            variant="outline"
-            className="w-full h-7 text-[11px] text-rose-300"
-            disabled={busy === "team"}
-            onClick={() => void act("team", () => api.autopilot.stop({ operationId: teamId }), "The team was stopped")}
-          >
-            Stop the team
-          </Button>
+          <div className="space-y-1.5">
+            {members.map((m) => (
+              <div key={m.nodeId} className="flex items-center gap-2 text-[10px]">
+                <Users className="size-3 text-muted-foreground shrink-0" />
+                <span className="flex-1 truncate">{m.role ?? m.nodeId}</span>
+                <span className="text-muted-foreground/70">{m.status ?? "working"}</span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-5 px-1.5 text-[9px]"
+                  disabled={busy === `retry:${m.nodeId}`}
+                  onClick={() =>
+                    void act(
+                      `retry:${m.nodeId}`,
+                      () => api.autopilot.retryMember({ operationId: teamId, nodeId: m.nodeId }),
+                      `${m.role ?? m.nodeId} is relaunching`,
+                    )
+                  }
+                >
+                  retry
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-5 px-1.5 text-[9px] text-rose-300"
+                  disabled={busy === `stop:${m.nodeId}`}
+                  onClick={() =>
+                    void act(
+                      `stop:${m.nodeId}`,
+                      () => api.autopilot.stopMember({ operationId: teamId, nodeId: m.nodeId }),
+                      `${m.role ?? m.nodeId} was stopped`,
+                    )
+                  }
+                >
+                  stop
+                </Button>
+              </div>
+            ))}
+            <Button
+              size="sm"
+              variant="outline"
+              className="w-full h-7 text-[11px] text-rose-300"
+              disabled={busy === "team"}
+              onClick={() => void act("team", () => api.autopilot.stop({ operationId: teamId }), "The team was stopped")}
+            >
+              Stop the whole team
+            </Button>
+          </div>
         ) : null}
       </Section>
 
