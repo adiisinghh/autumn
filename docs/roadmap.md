@@ -20,7 +20,15 @@ methods exist in the contract and answer `not-implemented` with the reason.
 
 ---
 
-## Wave 5 — the surfaces
+## Wave 5 — the surfaces (in progress)
+
+**Done:** the finder (5.1) searches the whole machine through the `fs`
+namespace, and the Studio tab (5.2–5.8, first pass) shows and drives the live
+state of every subsystem — the voice pack, the memory provider, the storage
+sidecar, the team, the session library and the projects.
+
+**Next:** the project switcher's routes, the memory grant controls, and the
+voice setup wizard's real Parakeet path.
 
 The backend is finished; the app does not show most of it. Today the sidebar
 has six tabs (resources, skills, backends, design, chat, notifications) and the
