@@ -29,6 +29,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { api } from "@/lib/autumn/bridge";
 
 type FinderKind = AiFinderResult["kind"];
 
@@ -118,11 +119,18 @@ export function AiFinderOverlay() {
   const hasQuery = trimmed.length > 0;
   const hasResults = results.length > 0;
 
-  const selectResult = (r: AiFinderResult) => {
+  const selectResult = async (r: AiFinderResult) => {
     if (r.kind === "node") {
       window.dispatchEvent(
         new CustomEvent("autumn:center-node", { detail: { id: r.id } }),
       );
+    } else if (r.kind === "file" && r.path.startsWith("/")) {
+      // A real file on this machine: open it with the OS, through the facade.
+      try {
+        await api.fs.open({ path: r.path });
+      } catch {
+        // The honest failure is already reported in the console by the bridge.
+      }
     }
     setOpen(false);
   };
@@ -130,8 +138,8 @@ export function AiFinderOverlay() {
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") {
       e.preventDefault();
-      const first = results[0];
-      if (first) selectResult(first);
+      const chosen = results[Math.min(activeIdx, results.length - 1)] ?? results[0];
+      if (chosen) void selectResult(chosen);
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
       setActiveIdx((i) => Math.min(results.length - 1, i + 1));
@@ -172,7 +180,7 @@ export function AiFinderOverlay() {
             value={localQ}
             onChange={(e) => setLocalQ(e.target.value)}
             onKeyDown={onKeyDown}
-            placeholder="Find files, agents, skills, tasks... (e.g. 'brand logo', 'Atlas', 'website cloner')"
+            placeholder="Search the whole machine, agents, skills, tasks... (e.g. 'parakeet', 'maple', 'Atlas')"
             className={cn(
               "h-8 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0",
               "text-sm placeholder:text-muted-foreground/70",
@@ -204,7 +212,7 @@ export function AiFinderOverlay() {
                 <Search className="size-4 text-amber-300" />
               </div>
               <div className="text-sm text-muted-foreground">
-                Ask anything — files, agents, skills, tasks.
+                Search the whole machine — file names AND file contents, plus your canvas.
               </div>
               <div className="text-[10px] uppercase tracking-wider text-muted-foreground/60 font-semibold mt-1">
                 Suggested searches
@@ -342,7 +350,7 @@ export function AiFinderOverlay() {
             close
           </span>
           <div className="flex-1" />
-          <span className="font-mono text-amber-400/70">AI Finder</span>
+          <span className="font-mono text-amber-400/70">Finder · the whole machine</span>
         </div>
       </DialogContent>
     </Dialog>

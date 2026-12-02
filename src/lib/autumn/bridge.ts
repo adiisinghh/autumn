@@ -38,6 +38,14 @@ type Params = Record<string, unknown>;
 
 /** Resolve `window.autumn` or throw — web mode is intentionally unsupported. */
 function facade(): Record<string, unknown> {
+  // `window` is always present in the renderer, but a headless test (or a
+  // build-time import) has none — say so with the same error, not a ReferenceError.
+  if (typeof window === "undefined") {
+    throw new BridgeError(
+      "no-bridge",
+      "window.autumn is not available — autumn runs as a desktop app (Electron) only",
+    );
+  }
   const w = window as unknown as { autumn?: Record<string, unknown> };
   if (!w.autumn) {
     throw new BridgeError(
@@ -138,6 +146,24 @@ export function subscribe<T = unknown>(path: string, cb: (payload: T) => void): 
 // change as little as possible.
 // ---------------------------------------------------------------------------
 
+/** A finder entry (the whole-machine browse). */
+export interface FinderEntry {
+  name: string;
+  path: string;
+  isDirectory: boolean;
+  size?: number;
+  updatedAt?: string;
+}
+
+/** A finder search hit: a name match or a content match. */
+export interface FinderHit {
+  path: string;
+  name: string;
+  isDirectory: boolean;
+  line?: number;
+  snippet?: string;
+}
+
 export interface TerminalStartResult {
   node: string;
   harnessWarning: string | null;
@@ -149,6 +175,28 @@ export interface TerminalChunk {
 }
 
 export const api = {
+  /**
+   * The whole-machine finder. Every call goes through the facade — the
+   * renderer never touches the filesystem directly.
+   */
+  fs: {
+    places: () => call<{ places: Array<{ name: string; path: string }> }>("fs.places", {}),
+    browse: (p: { path: string; showHidden?: boolean }) =>
+      call<{ path: string; entries: FinderEntry[] }>("fs.browse", p as Params),
+    search: (p: { path: string; query: string; showHidden?: boolean }) =>
+      call<FinderHit[]>("fs.search", p as Params),
+    preview: (p: { path: string }) => call<Record<string, unknown>>("fs.preview", p as Params),
+    open: (p: { path: string }) => call<{ path: string; opened: boolean; error?: string }>("fs.open", p as Params),
+    reveal: (p: { path: string }) => call<{ path: string }>("fs.reveal", p as Params),
+    rename: (p: { path: string; newName: string }) => call<{ path: string }>("fs.rename", p as Params),
+    move: (p: { paths: string[]; destDir: string }) =>
+      call<{ moved: number; collisions: string[]; failed: string[] }>("fs.move", p as Params),
+    copyInto: (p: { paths: string[]; destDir: string }) =>
+      call<{ moved: number; collisions: string[]; failed: string[] }>("fs.copyInto", p as Params),
+    trash: (p: { paths: string[] }) => call<{ trashed: number; failed: string[] }>("fs.trash", p as Params),
+    mkdir: (p: { parentDir: string; name: string }) => call<{ path: string }>("fs.mkdir", p as Params),
+  },
+
   /** route: GET/POST /api/terminal → terminal.* + terminal.onData events */
   terminal: {
     start: (p: { node: string; dir?: string; harness?: string; task?: string; canvas?: string }) =>

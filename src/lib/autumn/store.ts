@@ -29,6 +29,9 @@ import { defaultModelFor } from "./harness-meta";
 import { buildSeedCanvas } from "./seed";
 import { api, BridgeError } from "@/lib/autumn/bridge";
 
+/** Only the latest finder query may write the results (the disk search is async). */
+let finderSeq = 0;
+
 export interface ActivityEntry {
   id: string;
   ts: number;
@@ -508,7 +511,7 @@ export interface AutumnStore {
   toggleApp: (id: string) => void;
   setAiFinderOpen: (v: boolean) => void;
   setAiFinderQuery: (q: string) => void;
-  runAiFinder: (q: string) => void;
+  runAiFinder: (q: string) => Promise<void>;
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
   clearNotifications: () => void;
@@ -867,8 +870,10 @@ export const useAutumnStore = create<AutumnStore>((set, get) => ({
     })),
   setAiFinderOpen: (v) => set({ aiFinderOpen: v }),
   setAiFinderQuery: (q) => set({ aiFinderQuery: q }),
-  runAiFinder: (q) => {
-    // Lightweight client-side semantic-ish search across files, nodes, skills, tasks.
+  runAiFinder: async (q) => {
+    // The finder searches the WHOLE MACHINE through the fs facade, plus the
+    // canvas, the skills and the tasks that live in the store.
+    const seq = ++finderSeq;
     const s = get();
     const query = q.toLowerCase().trim();
     if (!query) {
@@ -876,24 +881,57 @@ export const useAutumnStore = create<AutumnStore>((set, get) => ({
       return;
     }
     const results: AiFinderResult[] = [];
+
+    // The local results (fast, and always available).
     for (const f of s.projectFiles) {
-      const score = f.name.toLowerCase().includes(query) ? 0.9 : 0;
-      if (score > 0) results.push({ id: f.id, path: `resources/${f.name}`, kind: "file", snippet: `${f.category} · ${f.source}`, score });
+      if (f.name.toLowerCase().includes(query)) {
+        results.push({ id: f.id, path: `resources/${f.name}`, kind: "file", snippet: `${f.category} · ${f.source}`, score: 0.9 });
+      }
     }
     for (const n of s.nodes) {
-      const score = n.name.toLowerCase().includes(query) ? 0.85 : 0;
-      if (score > 0) results.push({ id: n.id, path: `canvas/${n.name}`, kind: "node", snippet: n.kind, score });
+      if (n.name.toLowerCase().includes(query)) {
+        results.push({ id: n.id, path: `canvas/${n.name}`, kind: "node", snippet: n.kind, score: 0.85 });
+      }
     }
     for (const sk of s.skills) {
-      const score = (sk.name + sk.description).toLowerCase().includes(query) ? 0.8 : 0;
-      if (score > 0) results.push({ id: sk.id, path: `skills/${sk.name}`, kind: "skill", snippet: sk.description.slice(0, 80), score });
+      if ((sk.name + sk.description).toLowerCase().includes(query)) {
+        results.push({ id: sk.id, path: `skills/${sk.name}`, kind: "skill", snippet: sk.description.slice(0, 80), score: 0.8 });
+      }
     }
     for (const t of s.tasks) {
-      const score = t.description.toLowerCase().includes(query) ? 0.75 : 0;
-      if (score > 0) results.push({ id: t.id, path: `tasks/${t.id}`, kind: "task", snippet: t.description.slice(0, 80), score });
+      if (t.description.toLowerCase().includes(query)) {
+        results.push({ id: t.id, path: `tasks/${t.id}`, kind: "task", snippet: t.description.slice(0, 80), score: 0.75 });
+      }
     }
+
+    // The disk results — names AND file contents, over the real machine.
+    // The root comes from the facade's places (the Home folder), never from
+    // a path guessed in the renderer.
+    try {
+      const { places } = await api.fs.places();
+      const home = places.find((place) => place.name === "Home")?.path ?? places[0]?.path;
+      if (home) {
+        const hits = await api.fs.search({ path: home, query });
+        for (const hit of hits) {
+          results.push({
+            id: hit.path,
+            path: hit.path,
+            kind: "file",
+            snippet:
+              hit.snippet ??
+              (hit.line ? `line ${hit.line}` : hit.isDirectory ? "folder" : "name match"),
+            score: hit.snippet ? 0.95 : 0.7,
+          });
+        }
+      }
+    } catch {
+      // The backend is absent (web dev): the local results still work.
+    }
+
+    // Discard stale answers: only the latest query may write the results.
+    if (seq !== finderSeq) return;
     results.sort((a, b) => b.score - a.score);
-    set({ aiFinderResults: results.slice(0, 12), aiFinderQuery: q });
+    set({ aiFinderResults: results.slice(0, 24), aiFinderQuery: q });
   },
   markNotificationRead: (id) =>
     set((s) => ({
