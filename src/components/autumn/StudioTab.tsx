@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 
 import { api } from "@/lib/autumn/bridge";
+import { useAutumnStore } from "@/lib/autumn/store";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -96,6 +97,10 @@ export function StudioTab() {
   const [apiKey, setApiKey] = useState("");
   const [recentPaths, setRecentPaths] = useState<string[]>([]);
   const [teamId, setTeamId] = useState<string | null>(null);
+  // The grants are per agent — the selected node is the agent in focus.
+  const canvasId = useAutumnStore((s) => s.canvasId);
+  const selectedNodeId = useAutumnStore((s) => s.selectedNodeId);
+  const [access, setAccess] = useState<"recall" | "recall-and-contribute">("recall");
 
   /** Read the live state of every subsystem through the facade. */
   const refresh = useCallback(async () => {
@@ -247,6 +252,66 @@ export function StudioTab() {
       </Section>
 
       <Section icon={PlugZap} title="Team memory" state={memory}>
+        {memory.status === "ready" && (
+          <div className="space-y-1.5 rounded-lg border border-border/50 bg-background/30 p-2">
+            <p className="text-[10px] text-muted-foreground">
+              Memory grants are least-privilege. Recall-only cannot write;
+              contribute can, and every write asks the human first.
+            </p>
+            <div className="flex gap-1.5">
+              <select
+                value={access}
+                onChange={(e) => setAccess(e.target.value as typeof access)}
+                className="h-7 min-w-0 flex-1 rounded-md border border-border/60 bg-background/60 px-2 text-[10px] outline-none"
+                aria-label="Memory grant level"
+              >
+                <option value="recall">recall only</option>
+                <option value="recall-and-contribute">recall + contribute</option>
+              </select>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 text-[11px] shrink-0"
+                disabled={busy === "grant" || !selectedNodeId}
+                onClick={() =>
+                  void act(
+                    "grant",
+                    () =>
+                      api.memory.grant({
+                        canvasId,
+                        nodeId: selectedNodeId ?? "",
+                        intentId: `studio-${Date.now()}`,
+                        access,
+                      }),
+                    `Memory grant set to ${access} for this agent`,
+                  )
+                }
+              >
+                Grant
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 text-[11px] text-rose-300 shrink-0"
+                disabled={busy === "grant" || !selectedNodeId}
+                onClick={() =>
+                  void act(
+                    "grant",
+                    () => api.memory.revoke({ canvasId, nodeId: selectedNodeId ?? "" }),
+                    "The memory grant was revoked",
+                  )
+                }
+              >
+                Revoke
+              </Button>
+            </div>
+            {!selectedNodeId && (
+              <p className="text-[9px] text-muted-foreground/60">
+                Select an agent on the canvas to grant it memory access.
+              </p>
+            )}
+          </div>
+        )}
         {memory.status !== "ready" && (
           <div className="flex gap-1.5">
             <input

@@ -1,17 +1,21 @@
 // Autumn — VoiceSetupModal.
 // 3-step setup wizard for voice input:
-//   1. Permission  — requests mic via `navigator.mediaDevices.getUserMedia`
-//   2. Test it     — live Web Speech API recognition with interim transcript
+//   1. Permission + the on-device model — the mic is requested through the
+//      browser, and the real Parakeet pack is installed through the facade
+//      when it is not already there. The download goes into the user-data
+//      dir, so the installer does not grow.
+//   2. Test it     — the browser's speech recognition, clearly labelled as
+//      such when the on-device runtime is not available
 //   3. Done        — enables voice (store.voiceEnabled) and closes the modal
-// Uses shadcn/ui `Dialog`, Framer Motion step transitions, amber accents.
-// "Powered by on-device speech recognition" (Autumn uses NVIDIA Parakeet —
-// we use the browser's built-in Web Speech API).
+//
+// The copy tells the truth: the browser API may use a remote service; the
+// Parakeet pack is fully on-device. The two are never conflated.
 
 "use client";
 
 import { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Mic, Check, Volume2 } from "lucide-react";
+import { Mic, Check, Volume2, Download, Loader2 } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -22,6 +26,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useAutumnStore } from "@/lib/autumn/store";
+import { api } from "@/lib/autumn/bridge";
 import { cn } from "@/lib/utils";
 
 // ---- Web Speech API minimal type shims (see VoiceMicButton for rationale) ----
@@ -69,6 +74,9 @@ export function VoiceSetupModal() {
   const [permGranted, setPermGranted] = useState(false);
   const [interim, setInterim] = useState<string>("");
   const [testActive, setTestActive] = useState(false);
+  // The real on-device pack, read through the facade.
+  const [pack, setPack] = useState<{ state: string; progress?: number; error?: string; runtimeInstalled?: boolean } | null>(null);
+  const [packBusy, setPackBusy] = useState(false);
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
 
@@ -101,6 +109,49 @@ export function VoiceSetupModal() {
       }, 250);
       return () => clearTimeout(t);
     }
+  }, [open]);
+
+  // Read the real voice-pack state when the wizard opens, and follow its
+  // progress pushes (the RE's voice-model and voice-pack events).
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    const read = async () => {
+      try {
+        const status = (await api.voicePack.status()) as {
+          state: string;
+          progress?: number;
+          errorCode?: string;
+          errorMessage?: string;
+          runtimeInstalled?: boolean;
+        };
+        if (alive) {
+          setPack({
+            state: status.state,
+            progress: status.progress,
+            error: status.errorMessage,
+            runtimeInstalled: status.runtimeInstalled,
+          });
+        }
+      } catch {
+        // The backend is absent: the browser path still works.
+      }
+    };
+    void read();
+    const off = api.voicePack.onProgress((payload) => {
+      if (!alive) return;
+      const p = payload as { state?: string; progress?: number; errorMessage?: string };
+      setPack((prev) => ({
+        state: p.state ?? prev?.state ?? "idle",
+        progress: p.progress ?? prev?.progress,
+        error: p.errorMessage ?? prev?.error,
+        runtimeInstalled: prev?.runtimeInstalled,
+      }));
+    });
+    return () => {
+      alive = false;
+      off();
+    };
   }, [open]);
 
   // Cleanup on unmount.
@@ -239,7 +290,7 @@ export function VoiceSetupModal() {
                 Set up voice
               </DialogTitle>
               <DialogDescription className="mt-0.5 text-xs text-muted-foreground">
-                Powered by on-device speech recognition
+                On-device with Parakeet · browser fallback
               </DialogDescription>
             </div>
           </div>
@@ -286,9 +337,51 @@ export function VoiceSetupModal() {
                   </h3>
                 </div>
                 <p className="text-sm text-muted-foreground leading-relaxed">
-                  Your browser will ask for microphone permission. Audio is
-                  transcribed on-device — nothing is sent to a server.
+                  Your browser will ask for microphone permission. The
+                  on-device model is optional: it runs fully locally once
+                  downloaded. The browser fallback may use a service.
                 </p>
+                {pack?.state === "ready" ? (
+                  <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
+                    <Check className="size-3.5 shrink-0" />
+                    Parakeet is ready — recognition runs on this machine.
+                  </div>
+                ) : (
+                  <div className="space-y-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2">
+                    <p className="text-xs text-amber-200">
+                      {pack?.state === "error"
+                        ? pack.error ?? "The voice pack could not be prepared."
+                        : "The on-device model is not installed (~600 MB, downloaded once into your user-data dir)."}
+                    </p>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="w-full h-7 text-[11px] border-amber-500/40"
+                      disabled={packBusy || pack?.state === "preparing"}
+                      onClick={async () => {
+                        setPackBusy(true);
+                        try {
+                          if (pack?.state === "error") await api.voicePack.retry();
+                          else await api.voicePack.prepare();
+                        } finally {
+                          setPackBusy(false);
+                        }
+                      }}
+                    >
+                      {packBusy || pack?.state === "preparing" ? (
+                        <Loader2 className="size-3 mr-1 animate-spin" />
+                      ) : (
+                        <Download className="size-3 mr-1" />
+                      )}
+                      {packBusy || pack?.state === "preparing"
+                        ? `Downloading… ${pack?.progress ? `${Math.round(pack.progress * 100)}%` : ""}`
+                        : pack?.state === "error"
+                          ? "Retry the download"
+                          : "Download the on-device model"}
+                    </Button>
+                  </div>
+                )}
                 {permError && (
                   <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
                     {permError}
@@ -343,6 +436,13 @@ export function VoiceSetupModal() {
                   Say something. You should see the words appear below in
                   real-time.
                 </p>
+                {pack?.state !== "ready" && (
+                  <div className="rounded-lg border border-border/50 bg-background/40 px-3 py-2 text-[11px] text-muted-foreground/80">
+                    This test uses the browser's speech engine. It may send
+                    audio to a service. The on-device pack runs fully locally —
+                    install it in step 1 if you need that.
+                  </div>
+                )}
 
                 <div className="relative flex min-h-[72px] items-center gap-3 rounded-xl border border-violet-500/20 bg-zinc-900/80 px-4 py-3">
                   <span className="relative flex size-2.5 shrink-0">
@@ -445,7 +545,7 @@ export function VoiceSetupModal() {
             Skip for now
           </button>
           <span className="text-[10px] text-muted-foreground/60">
-            Powered by on-device speech recognition
+            On-device with Parakeet · browser fallback
           </span>
         </div>
       </DialogContent>
