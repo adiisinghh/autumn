@@ -46,10 +46,12 @@ import {
   Info,
   AlertTriangle,
   Bot,
+  Boxes,
 } from "lucide-react";
 
 import { useAutumnStore } from "@/lib/autumn/store";
 import { AutumnLogo } from "@/components/autumn/AutumnLogo";
+import { StudioTab } from "@/components/autumn/StudioTab";
 import type {
   ProjectFile,
   ProjectFileCategory,
@@ -72,6 +74,7 @@ import { cn } from "@/lib/utils";
 
 type TabId =
   | "resources"
+  | "studio"
   | "skills"
   | "backends"
   | "design"
@@ -95,6 +98,15 @@ const TABS: {
     ring: "ring-amber-500/40",
     bg: "bg-amber-500/15",
     description: "Project context",
+  },
+  {
+    id: "studio",
+    label: "Studio",
+    icon: Boxes,
+    color: "text-orange-400",
+    ring: "ring-orange-500/40",
+    bg: "bg-orange-500/15",
+    description: "Everything Autumn can do",
   },
   {
     id: "skills",
@@ -342,6 +354,7 @@ export function LeftSidebar() {
               {/* Tab body (scrollable) */}
               <div className="flex-1 overflow-y-auto autumn-scroll">
                 {leftSidebarTab === "resources" && <ResourcesTab />}
+                {leftSidebarTab === "studio" && <StudioTab />}
                 {leftSidebarTab === "skills" && <SkillsTab />}
                 {leftSidebarTab === "backends" && <BackendsTab />}
                 {leftSidebarTab === "design" && <DesignTab />}

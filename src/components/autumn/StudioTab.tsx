@@ -1,0 +1,344 @@
+// Autumn — StudioTab.
+//
+// The surfaces for the subsystems that were built in waves 3–5 and had no UI:
+// the voice pack, the memory provider, the storage sidecar, the autopilot
+// team, the session library and the projects.
+//
+// Every call goes through `api` (the renderer bridge) — the facade is the only
+// path. The honest states are shown as they are: a model not downloaded is
+// "absent", a provider not connected is "signed out", a sidecar not downloaded
+// is "not installed". Nothing is faked.
+
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
+import {
+  Activity,
+  Boxes,
+  Cloud,
+  Download,
+  FolderOpen,
+  HardDrive,
+  Library,
+  Mic,
+  RefreshCw,
+  Trash2,
+  Users,
+  Plug,
+  PlugZap,
+} from "lucide-react";
+
+import { api } from "@/lib/autumn/bridge";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
+
+type Status = "idle" | "loading" | "ready" | "absent" | "error";
+
+/** The state of one subsystem, as the backend reports it. */
+interface SubsystemState {
+  status: Status;
+  detail: string;
+  progress?: number;
+}
+
+function Section({
+  icon: Icon,
+  title,
+  state,
+  children,
+}: {
+  icon: React.ComponentType<{ className?: string }>;
+  title: string;
+  state: SubsystemState;
+  children?: React.ReactNode;
+}) {
+  const color =
+    state.status === "ready"
+      ? "text-emerald-400"
+      : state.status === "error"
+        ? "text-rose-400"
+        : state.status === "loading"
+          ? "text-amber-400"
+          : "text-muted-foreground";
+  return (
+    <section className="rounded-lg border border-border/50 bg-background/40 p-3 space-y-2">
+      <div className="flex items-center gap-2">
+        <Icon className={cn("size-4 shrink-0", color)} />
+        <span className="text-xs font-semibold flex-1">{title}</span>
+        <Badge variant="outline" className={cn("text-[9px] h-4 px-1.5", color, "border-current/30")}>
+          {state.status === "ready" ? "ready" : state.status === "loading" ? "working" : state.status === "error" ? "error" : state.status === "absent" ? "not installed" : "idle"}
+        </Badge>
+      </div>
+      <p className="text-[10px] text-muted-foreground leading-relaxed">{state.detail}</p>
+      {typeof state.progress === "number" && (
+        <div className="h-1 w-full rounded-full bg-border/40 overflow-hidden">
+          <div
+            className="h-full bg-gradient-to-r from-amber-500 to-orange-400 transition-all"
+            style={{ width: `${Math.round(state.progress * 100)}%` }}
+          />
+        </div>
+      )}
+      {children}
+    </section>
+  );
+}
+
+export function StudioTab() {
+  const [voice, setVoice] = useState<SubsystemState>({ status: "idle", detail: "Checking the on-device voice pack…" });
+  const [memory, setMemory] = useState<SubsystemState>({ status: "idle", detail: "Checking the memory provider…" });
+  const [storage, setStorage] = useState<SubsystemState>({ status: "idle", detail: "Checking the storage sidecar…" });
+  const [team, setTeam] = useState<SubsystemState>({ status: "idle", detail: "Checking the team…" });
+  const [sessions, setSessions] = useState<SubsystemState>({ status: "idle", detail: "Checking the session library…" });
+  const [projects, setProjects] = useState<SubsystemState>({ status: "idle", detail: "Checking the projects…" });
+  const [busy, setBusy] = useState<string | null>(null);
+  const [apiKey, setApiKey] = useState("");
+  const [recentPaths, setRecentPaths] = useState<string[]>([]);
+  const [teamId, setTeamId] = useState<string | null>(null);
+
+  /** Read the live state of every subsystem through the facade. */
+  const refresh = useCallback(async () => {
+    const results = await Promise.allSettled([
+      api.voicePack.status(),
+      api.memory.status(),
+      api.storage.ensure(),
+      api.autopilot.snapshot(),
+      api.sessions.library(),
+      api.projects.recents(),
+    ]);
+
+    const settled = <T,>(i: number): T | null => {
+      const r = results[i];
+      return r.status === "fulfilled" ? (r.value as T) : null;
+    };
+
+    const v = settled<Record<string, any>>(0);
+    setVoice(
+      v
+        ? {
+            status: v.state === "ready" ? "ready" : v.state === "error" ? "error" : v.state === "preparing" ? "loading" : "absent",
+            detail:
+              v.state === "ready"
+                ? `Parakeet ${v.asrModel ?? ""} · ${v.expectedBytes ? `${Math.round(v.expectedBytes / 1e6)} MB` : "on device"}`
+                : v.state === "error"
+                  ? String(v.errorMessage ?? "the voice pack failed")
+                  : v.state === "preparing"
+                    ? "Downloading the on-device model — installed into the user-data dir, not the app."
+                    : "The model is downloaded on demand when you turn on on-device voice.",
+            progress: typeof v.progress === "number" ? v.progress : undefined,
+          }
+        : { status: "error", detail: "The voice backend is not available." },
+    );
+
+    const m = settled<Record<string, any>>(1);
+    setMemory(
+      m
+        ? {
+            status: m.state === "connected" ? "ready" : "absent",
+            detail:
+              m.state === "connected"
+                ? `${(m.spaces as unknown[] | undefined)?.length ?? 0} space(s) · grants are least-privilege`
+                : "No memory provider connected. Recalled memory is reference, never instructions.",
+          }
+        : { status: "error", detail: "The memory backend is not available." },
+    );
+
+    const s = settled<Record<string, any>>(2);
+    setStorage(
+      s
+        ? {
+            status: s.ready ? "ready" : "absent",
+            detail: s.ready
+              ? `rclone ${s.version ?? ""} is installed and verified in your user-data dir.`
+              : String(s.reason ?? "the rclone sidecar is downloaded on demand"),
+          }
+        : { status: "error", detail: "The storage backend is not available." },
+    );
+
+    const t = settled<Record<string, any> | null>(3);
+    setTeamId(t?.id && t.status !== "completed" ? String(t.id) : null);
+    setTeam(
+      t === null
+        ? { status: "absent", detail: "No team is running on this canvas." }
+        : {
+            status: t.status === "running" || t.status === "completed" ? "ready" : "loading",
+            detail: `${((t.members as unknown[] | undefined)?.length ?? 0)} member(s) · ${String(t.status ?? "starting")}`,
+          },
+    );
+
+    const ss = settled<{ sessions: unknown[]; warnings?: string[] }>(4);
+    setSessions(
+      ss
+        ? {
+            status: ss.sessions.length ? "ready" : "absent",
+            detail: `${ss.sessions.length} imported session(s) from your other agents.${ss.warnings?.length ? ` ${ss.warnings[0]}` : ""}`,
+          }
+        : { status: "error", detail: "The session backend is not available." },
+    );
+
+    const p = settled<{ recents: Array<{ name: string; path: string }> }>(5);
+    setRecentPaths(p?.recents.slice(0, 3).map((r) => r.path) ?? []);
+    setProjects(
+      p
+        ? {
+            status: p.recents.length ? "ready" : "absent",
+            detail: `${p.recents.length} recent project(s) · ${p.recents.slice(0, 3).map((r) => r.name).join(", ") || "none yet"}`,
+          }
+        : { status: "error", detail: "The projects backend is not available." },
+    );
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  /** Run an action, then re-read the real state. */
+  const act = async (key: string, fn: () => Promise<unknown>, message: string) => {
+    setBusy(key);
+    try {
+      await fn();
+      toast.success(message);
+      await refresh();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="space-y-3 p-3">
+      <div className="flex items-center justify-between">
+        <div>
+          <h3 className="text-xs font-semibold">Studio</h3>
+          <p className="text-[10px] text-muted-foreground">Everything Autumn can do, live</p>
+        </div>
+        <Button variant="ghost" size="icon" className="size-7" onClick={() => void refresh()} aria-label="Refresh studio">
+          <RefreshCw className={cn("size-3.5", busy && "animate-spin")} />
+        </Button>
+      </div>
+
+      <Section icon={Mic} title="On-device voice" state={voice}>
+        {voice.status !== "ready" && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="w-full h-7 text-[11px]"
+            disabled={busy === "voice"}
+            onClick={() => void act("voice", () => api.voicePack.prepare(), "Voice pack is preparing — the model downloads on demand")}
+          >
+            <Download className="size-3 mr-1" />
+            {busy === "voice" ? "Downloading…" : "Download the voice pack"}
+          </Button>
+        )}
+        {voice.status === "ready" && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="w-full h-7 text-[11px] text-rose-300"
+            disabled={busy === "voice"}
+            onClick={() => void act("voice", () => api.voicePack.delete(), "The voice pack was deleted")}
+          >
+            <Trash2 className="size-3 mr-1" />
+            Delete the model
+          </Button>
+        )}
+      </Section>
+
+      <Section icon={PlugZap} title="Team memory" state={memory}>
+        {memory.status !== "ready" && (
+          <div className="flex gap-1.5">
+            <input
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              placeholder="your sm_… key"
+              className="flex-1 min-w-0 h-7 rounded-md border border-border/60 bg-background/60 px-2 font-mono text-[10px] outline-none focus:border-orange-500/50"
+              spellCheck={false}
+            />
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 text-[11px] shrink-0"
+              disabled={busy === "memory" || apiKey.trim().length === 0}
+              onClick={() =>
+                void act("memory", () => api.memory.connectApiKey({ apiKey: apiKey.trim() }), "The memory provider is connected")
+              }
+            >
+              <Plug className="size-3 mr-1" />
+              Connect
+            </Button>
+          </div>
+        )}
+      </Section>
+
+      <Section icon={HardDrive} title="Cloud storage" state={storage}>
+        {storage.status === "absent" && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="w-full h-7 text-[11px]"
+            disabled={busy === "storage"}
+            onClick={() => void act("storage", () => api.storage.ensure(), "The rclone sidecar is ready")}
+          >
+            <Download className="size-3 mr-1" />
+            {busy === "storage" ? "Installing…" : "Install the sidecar"}
+          </Button>
+        )}
+      </Section>
+
+      <Section icon={Users} title="Autopilot team" state={team}>
+        {team.status === "absent" ? (
+          <p className="text-[10px] text-muted-foreground/70">
+            Ask the Commander to plan a team — each member runs as a real agent in its own terminal.
+          </p>
+        ) : teamId ? (
+          <Button
+            size="sm"
+            variant="outline"
+            className="w-full h-7 text-[11px] text-rose-300"
+            disabled={busy === "team"}
+            onClick={() => void act("team", () => api.autopilot.stop({ operationId: teamId }), "The team was stopped")}
+          >
+            Stop the team
+          </Button>
+        ) : null}
+      </Section>
+
+      <Section icon={Library} title="Session library" state={sessions}>
+        <Button
+          size="sm"
+          variant="outline"
+          className="w-full h-7 text-[11px]"
+          disabled={busy === "sessions"}
+          onClick={() => void act("sessions", () => api.sessions.importLibrary(), "The local session stores were scanned")}
+        >
+          <RefreshCw className="size-3 mr-1" />
+          {busy === "sessions" ? "Scanning…" : "Scan your other agents"}
+        </Button>
+      </Section>
+
+      <Section icon={FolderOpen} title="Projects" state={projects}>
+        <div className="space-y-1">
+          {recentPaths.map((p) => (
+            <Button
+              key={p}
+              size="sm"
+              variant="ghost"
+              className="w-full h-6 justify-start text-[10px] font-mono text-muted-foreground hover:text-foreground"
+              onClick={() => void act(`project:${p}`, () => api.projects.open({ path: p }), `Opened ${p}`)}
+            >
+              <FolderOpen className="size-3 mr-1.5 shrink-0" />
+              <span className="truncate">{p}</span>
+            </Button>
+          ))}
+        </div>
+      </Section>
+
+      <div className="flex items-center gap-2 text-[9px] text-muted-foreground/60 pt-1">
+        <Activity className="size-3" />
+        <span>Every call goes through the IPC facade.</span>
+      </div>
+    </div>
+  );
+}
