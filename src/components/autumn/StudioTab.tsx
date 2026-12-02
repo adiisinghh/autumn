@@ -93,6 +93,9 @@ export function StudioTab() {
   const [sessions, setSessions] = useState<SubsystemState>({ status: "idle", detail: "Checking the session library…" });
   const [projects, setProjects] = useState<SubsystemState>({ status: "idle", detail: "Checking the projects…" });
   const [busy, setBusy] = useState<string | null>(null);
+  const [apiKey, setApiKey] = useState("");
+  const [recentPaths, setRecentPaths] = useState<string[]>([]);
+  const [teamId, setTeamId] = useState<string | null>(null);
 
   /** Read the live state of every subsystem through the facade. */
   const refresh = useCallback(async () => {
@@ -154,6 +157,7 @@ export function StudioTab() {
     );
 
     const t = settled<Record<string, any> | null>(3);
+    setTeamId(t?.id && t.status !== "completed" ? String(t.id) : null);
     setTeam(
       t === null
         ? { status: "absent", detail: "No team is running on this canvas." }
@@ -173,7 +177,8 @@ export function StudioTab() {
         : { status: "error", detail: "The session backend is not available." },
     );
 
-    const p = settled<{ recents: Array<{ name: string }> }>(5);
+    const p = settled<{ recents: Array<{ name: string; path: string }> }>(5);
+    setRecentPaths(p?.recents.slice(0, 3).map((r) => r.path) ?? []);
     setProjects(
       p
         ? {
@@ -243,20 +248,61 @@ export function StudioTab() {
 
       <Section icon={PlugZap} title="Team memory" state={memory}>
         {memory.status !== "ready" && (
-          <p className="text-[10px] text-muted-foreground/70">
-            Connect a provider from Settings to give your agents a shared memory.
-          </p>
+          <div className="flex gap-1.5">
+            <input
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              placeholder="your sm_… key"
+              className="flex-1 min-w-0 h-7 rounded-md border border-border/60 bg-background/60 px-2 font-mono text-[10px] outline-none focus:border-orange-500/50"
+              spellCheck={false}
+            />
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 text-[11px] shrink-0"
+              disabled={busy === "memory" || apiKey.trim().length === 0}
+              onClick={() =>
+                void act("memory", () => api.memory.connectApiKey({ apiKey: apiKey.trim() }), "The memory provider is connected")
+              }
+            >
+              <Plug className="size-3 mr-1" />
+              Connect
+            </Button>
+          </div>
         )}
       </Section>
 
-      <Section icon={HardDrive} title="Cloud storage" state={storage} />
+      <Section icon={HardDrive} title="Cloud storage" state={storage}>
+        {storage.status === "absent" && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="w-full h-7 text-[11px]"
+            disabled={busy === "storage"}
+            onClick={() => void act("storage", () => api.storage.ensure(), "The rclone sidecar is ready")}
+          >
+            <Download className="size-3 mr-1" />
+            {busy === "storage" ? "Installing…" : "Install the sidecar"}
+          </Button>
+        )}
+      </Section>
 
       <Section icon={Users} title="Autopilot team" state={team}>
-        {team.status === "absent" && (
+        {team.status === "absent" ? (
           <p className="text-[10px] text-muted-foreground/70">
             Ask the Commander to plan a team — each member runs as a real agent in its own terminal.
           </p>
-        )}
+        ) : teamId ? (
+          <Button
+            size="sm"
+            variant="outline"
+            className="w-full h-7 text-[11px] text-rose-300"
+            disabled={busy === "team"}
+            onClick={() => void act("team", () => api.autopilot.stop({ operationId: teamId }), "The team was stopped")}
+          >
+            Stop the team
+          </Button>
+        ) : null}
       </Section>
 
       <Section icon={Library} title="Session library" state={sessions}>
@@ -272,7 +318,22 @@ export function StudioTab() {
         </Button>
       </Section>
 
-      <Section icon={FolderOpen} title="Projects" state={projects} />
+      <Section icon={FolderOpen} title="Projects" state={projects}>
+        <div className="space-y-1">
+          {recentPaths.map((p) => (
+            <Button
+              key={p}
+              size="sm"
+              variant="ghost"
+              className="w-full h-6 justify-start text-[10px] font-mono text-muted-foreground hover:text-foreground"
+              onClick={() => void act(`project:${p}`, () => api.projects.open({ path: p }), `Opened ${p}`)}
+            >
+              <FolderOpen className="size-3 mr-1.5 shrink-0" />
+              <span className="truncate">{p}</span>
+            </Button>
+          ))}
+        </div>
+      </Section>
 
       <div className="flex items-center gap-2 text-[9px] text-muted-foreground/60 pt-1">
         <Activity className="size-3" />
