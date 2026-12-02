@@ -31,6 +31,9 @@ sidecar, the team, the session library and the projects.
 agent) and the voice setup wizard's real Parakeet path — the wizard no longer
 claims "on-device" while using the browser's engine.
 
+**Done since:** the storage remotes (connect, list, disconnect) and the team
+member controls (retry, stop, release) in the Studio tab.
+
 **Next:** the project switcher's routes.
 
 The backend is finished; the app does not show most of it. Today the sidebar
