@@ -34,6 +34,12 @@ Autumn ships as a single desktop app for **Windows, macOS and Linux**.
 | **Autopilot** | A **team of agents** under one node: one real agent process per member, each in its own terminal, each with its own task. | [`electron/backend/autopilot.ts`](electron/backend/autopilot.ts) |
 | **Finder** | Search and browse **the whole machine** — names and file contents — then open, rename, move, copy or trash what you find. | [`electron/backend/fs.ts`](electron/backend/fs.ts) |
 
+**Studio** (the sidebar) shows the live state of every subsystem — the voice
+pack, the memory provider, the storage sidecar, the team, the session library
+and the projects — and lets you drive them: install the model, connect a
+provider, revoke a grant, stop a team, scan your other agents' sessions, open
+a project. The **Finder** searches the whole machine by name **and** content.
+
 Plus two that make it feel finished:
 
 - **Session library** — the sessions your *other* agents (Claude Code, Codex, Pi,
