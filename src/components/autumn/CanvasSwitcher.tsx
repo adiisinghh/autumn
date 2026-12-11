@@ -40,6 +40,18 @@ interface SavedCanvas {
   createdAt: string;
 }
 
+interface ProjectRoute {
+  routePath: string;
+  filePath: string;
+}
+
+interface RecentProject {
+  path: string;
+  name: string;
+  kind?: string;
+  missing?: boolean;
+}
+
 const CANVAS_PRESETS: CanvasPreset[] = [
   {
     id: "empty",
@@ -81,6 +93,13 @@ export function CanvasSwitcher({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Wave-5.2: the project's routes (read out of the sources) + a project picker.
+  const [projects, setProjects] = useState<RecentProject[]>([]);
+  const [projectPath, setProjectPath] = useState<string>("");
+  const [routes, setRoutes] = useState<ProjectRoute[]>([]);
+  const [routesLoading, setRoutesLoading] = useState(false);
+  const [routesError, setRoutesError] = useState<string | null>(null);
+
   const refresh = async () => {
     setLoading(true);
     setError(null);
@@ -94,9 +113,44 @@ export function CanvasSwitcher({
     }
   };
 
+  /** Read the recent projects + pick one; then read its routes. */
+  const loadProjects = async () => {
+    try {
+      const r = await api.projects.recents();
+      const recents = (r.recents ?? []).filter((p) => !p.missing);
+      setProjects(recents);
+      setProjectPath((cur) => cur || recents[0]?.path || "");
+    } catch {
+      setProjects([]);
+    }
+  };
+
+  const scanRoutes = async (path: string) => {
+    if (!path) { setRoutes([]); return; }
+    setRoutesLoading(true);
+    setRoutesError(null);
+    try {
+      const { routes } = await api.projects.scanRoutes({ path });
+      setRoutes(routes ?? []);
+    } catch (e) {
+      setRoutes([]);
+      setRoutesError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRoutesLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (open) void refresh();
   }, [open]);
+
+  useEffect(() => {
+    if (open) void loadProjects();
+  }, [open]);
+
+  useEffect(() => {
+    if (open) void scanRoutes(projectPath);
+  }, [open, projectPath]);
 
   const handleLoad = async (id: string) => {
     await loadCanvas(id);
@@ -276,6 +330,49 @@ export function CanvasSwitcher({
             </div>
           )}
         </ScrollArea>
+
+        {/* Wave-5.2: the project's routes (read out of the sources). */}
+        <div className="mt-3 space-y-2">
+          <div className="flex items-center gap-2">
+            <FolderOpen className="size-3.5 text-amber-400" />
+            <span className="text-[10px] uppercase tracking-wider text-muted-foreground/60 font-medium">Project routes</span>
+            {routesLoading && <Loader2 className="size-3 animate-spin text-muted-foreground" />}
+          </div>
+          {projects.length === 0 ? (
+            <div className="text-[11px] text-muted-foreground px-1">No project yet. Create, clone or open one, then its routes appear here.</div>
+          ) : (
+            <>
+              <select
+                value={projectPath}
+                onChange={(e) => setProjectPath(e.target.value)}
+                className="w-full h-7 rounded-md border border-border/50 bg-muted/20 px-2 text-[11px]"
+                aria-label="Project"
+              >
+                {projects.map((p) => (
+                  <option key={p.path} value={p.path}>{p.name}</option>
+                ))}
+              </select>
+              {routesError ? (
+                <div className="text-[11px] text-rose-400">{routesError}</div>
+              ) : routesLoading ? (
+                <div className="text-[11px] text-muted-foreground">Scanning routes…</div>
+              ) : routes.length === 0 ? (
+                <div className="text-[11px] text-muted-foreground">No routes detected in this project.</div>
+              ) : (
+                <ScrollArea className="h-[140px] rounded-md border border-border/40">
+                  <div className="divide-y divide-border/30">
+                    {routes.map((r, i) => (
+                      <div key={`${r.routePath}:${r.filePath}:${i}`} className="px-2 py-1.5 hover:bg-accent/30">
+                        <div className="font-mono text-[11px] truncate" title={r.routePath}>{r.routePath}</div>
+                        <div className="font-mono text-[9px] text-muted-foreground truncate" title={r.filePath}>{r.filePath}</div>
+                      </div>
+                    ))}
+                  </div>
+                </ScrollArea>
+              )}
+            </>
+          )}
+        </div>
       </DialogContent>
     </Dialog>
   );
