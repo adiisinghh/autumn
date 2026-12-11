@@ -58,7 +58,7 @@ export function buildDiagnosticsReport(note?: string): Record<string, unknown> {
       arch: process.arch,
       release: typeof os.release === "function" ? os.release() : "unknown",
       cpus: os.cpus().length,
-      loadAvg: os.loadavg().map((n) => Number(n.toFixed(2))),
+      loadAvg: os.loadavg().map((n: number) => Number(n.toFixed(2))),
       totalMemMB: Math.round(os.totalmem() / 1024 / 1024),
       freeMemMB: Math.round(os.freemem() / 1024 / 1024),
       uptimeSeconds: Math.round(os.uptime()),

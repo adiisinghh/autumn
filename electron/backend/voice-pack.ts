@@ -224,7 +224,7 @@ export async function downloadFile(
         throw new Error(`the download is larger than expected (>${maxBytes} bytes): ${url}`);
       }
       await new Promise<void>((resolve, reject) => {
-        file.write(Buffer.from(value), (e) => (e ? reject(e) : resolve()));
+        file.write(Buffer.from(value), (e: NodeJS.ErrnoException | null) => (e ? reject(e) : resolve()));
       });
       if (total && onProgress) onProgress(received / total);
     }

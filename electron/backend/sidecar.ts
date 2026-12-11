@@ -24,7 +24,7 @@ export function sha256File(path: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const h = createHash("sha256");
     const s = createReadStreamSafe(path);
-    s.on("data", (chunk) => h.update(chunk));
+    s.on("data", (chunk: Buffer | string) => h.update(chunk));
     s.on("end", () => resolve(h.digest("hex")));
     s.on("error", reject);
   });
