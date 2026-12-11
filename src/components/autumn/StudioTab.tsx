@@ -35,6 +35,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ProjectsPanel } from "@/components/autumn/ProjectsPanel";
 import { MemoryPanel } from "@/components/autumn/MemoryPanel";
+import { TeamPanel } from "@/components/autumn/TeamPanel";
 import { cn } from "@/lib/utils";
 
 type Status = "idle" | "loading" | "ready" | "absent" | "error";
@@ -507,62 +508,7 @@ export function StudioTab() {
         )}
       </Section>
 
-      <Section icon={Users} title="Autopilot team" state={team}>
-        {team.status === "absent" ? (
-          <p className="text-[10px] text-muted-foreground/70">
-            Ask the Commander to plan a team — each member runs as a real agent in its own terminal.
-          </p>
-        ) : teamId ? (
-          <div className="space-y-1.5">
-            {members.map((m) => (
-              <div key={m.nodeId} className="flex items-center gap-2 text-[10px]">
-                <Users className="size-3 text-muted-foreground shrink-0" />
-                <span className="flex-1 truncate">{m.role ?? m.nodeId}</span>
-                <span className="text-muted-foreground/70">{m.status ?? "working"}</span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-5 px-1.5 text-[9px]"
-                  disabled={busy === `retry:${m.nodeId}`}
-                  onClick={() =>
-                    void act(
-                      `retry:${m.nodeId}`,
-                      () => api.autopilot.retryMember({ operationId: teamId, nodeId: m.nodeId }),
-                      `${m.role ?? m.nodeId} is relaunching`,
-                    )
-                  }
-                >
-                  retry
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-5 px-1.5 text-[9px] text-rose-300"
-                  disabled={busy === `stop:${m.nodeId}`}
-                  onClick={() =>
-                    void act(
-                      `stop:${m.nodeId}`,
-                      () => api.autopilot.stopMember({ operationId: teamId, nodeId: m.nodeId }),
-                      `${m.role ?? m.nodeId} was stopped`,
-                    )
-                  }
-                >
-                  stop
-                </Button>
-              </div>
-            ))}
-            <Button
-              size="sm"
-              variant="outline"
-              className="w-full h-7 text-[11px] text-rose-300"
-              disabled={busy === "team"}
-              onClick={() => void act("team", () => api.autopilot.stop({ operationId: teamId }), "The team was stopped")}
-            >
-              Stop the whole team
-            </Button>
-          </div>
-        ) : null}
-      </Section>
+      <TeamPanel />
 
       <Section icon={Library} title="Session library" state={sessions}>
         <Button

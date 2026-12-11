@@ -700,9 +700,10 @@ export function makeAutopilotHandlers(deps: W1Deps): RegisteredHandler[] {
         const member = record ? findMember(record, obj.nodeId as string) : undefined;
         if (!record || !member) return { ok: false, error: "Team member not found." };
         if (!operationIsActive(record)) return { ok: false, error: "This team is no longer running." };
-        if (!["needs-setup", "failed"].includes(member.status)) {
+        if (!["needs-setup", "failed", "stuck"].includes(member.status)) {
           return { ok: false, error: "This agent does not need a retry." };
         }
+        retireMember(member); // a stuck member's process must stop before it re-launches
         member.status = "queued";
         member.error = undefined;
         member.updatedAt = now();

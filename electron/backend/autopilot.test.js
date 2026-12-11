@@ -478,6 +478,31 @@ test("retryMember only retries a member that needs it", async () => {
   assert.equal(busy.ok, false);
 });
 
+test("retryMember retries a STUCK member: kill it, then launch it again", async () => {
+  const repo = makeRepo();
+  const { call, state } = build({ git: realGit() });
+  const started = await call("autopilot.start", {
+    canvasId: "canvas-1",
+    proposal: {
+      ...PROPOSAL,
+      agents: [{ slotId: "s1", role: "builder", harness: "codex", candidateId: "cand-1" }],
+      assignments: [{ slotId: "s1", task: "x" }],
+    },
+    candidates: CANDIDATES,
+    repoRoot: repo,
+  });
+  const nodeId = started.operation.members[0].nodeId;
+  const first = state.ptys.get(nodeId);
+  first.cb("[worker status: stuck] waiting for a lock\n");
+  const snap = await call("autopilot.snapshot", { operationId: started.operation.id });
+  assert.equal(snap.members[0].status, "stuck");
+  const res = await call("autopilot.retryMember", { operationId: started.operation.id, nodeId });
+  assert.equal(res.ok, true, JSON.stringify(res));
+  assert.ok(state.killed.includes(nodeId), "the stuck agent process was really stopped");
+  assert.equal(res.operation.members[0].status, "working", "a retry re-launches a stuck member");
+  assert.ok(state.ptys.has(nodeId), "a real replacement process is running");
+});
+
 test("releaseTerminal needs a stopped team and really frees the terminal", async () => {
   const repo = makeRepo();
   const { call, state } = build({ git: realGit() });
