@@ -36,6 +36,8 @@ member controls (retry, stop, release) in the Studio tab.
 
 **Done since:** the project switcher's routes (route + source path per project, in `CanvasSwitcher`).
 
+**Done since:** the memory panel (provider connect via API key + OAuth, space picker, per-agent grant level recall ⇄ recall-and-contribute, revoke, `onGrantChanged` reflection, honest state).
+
 The backend is finished; the app does not show most of it. Today the sidebar
 has six tabs (resources, skills, backends, design, chat, notifications) and the
 renderer calls about a dozen namespaces: `activity`, `artifacts`, `canvas`,

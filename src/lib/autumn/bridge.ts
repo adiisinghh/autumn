@@ -229,12 +229,14 @@ export const api = {
   },
 
   memory: {
-    status: () => call<Record<string, unknown>>("supermemory.status", {}),
-    connectApiKey: (p: { apiKey: string; endpoint?: string }) => call<Record<string, unknown>>("supermemory.connectApiKey", p as Params),
+    status: () => call<MemoryStatus>("supermemory.status", {}),
+    signIn: () => call<MemoryStatus>("supermemory.signIn", {}),
+    connectApiKey: (p: { apiKey: string; endpoint?: string }) => call<MemoryStatus>("supermemory.connectApiKey", p as Params),
     signOut: () => call<{ ok: boolean }>("supermemory.signOut", {}),
-    selectSpace: (p: { containerTag: string }) => call<Record<string, unknown>>("supermemory.selectSpace", p as Params),
-    grant: (p: { canvasId: string; nodeId: string; intentId: string; access: "recall" | "recall-and-contribute" }) => call<Record<string, unknown>>("supermemory.grant", p as Params),
-    revoke: (p: { canvasId: string; nodeId: string }) => call<Record<string, unknown>>("supermemory.revoke", p as Params),
+    selectSpace: (p: { containerTag: string }) => call<MemoryStatus>("supermemory.selectSpace", p as Params),
+    grant: (p: { canvasId: string; nodeId: string; intentId: string; access: "recall" | "recall-and-contribute" }) => call<{ ok: boolean; error?: string; reason?: string }>("supermemory.grant", p as Params),
+    revoke: (p: { canvasId: string; nodeId: string }) => call<{ ok: boolean }>("supermemory.revoke", p as Params),
+    onGrantChanged: (cb: (change: MemoryGrantChange) => void) => subscribe("supermemory.onGrantChanged", cb),
   },
 
   autopilot: {
@@ -409,5 +411,23 @@ export interface ProjectRecent {
 }
 export interface ProjectRoute { routePath: string; filePath: string }
 export interface DiscoveredApp { path: string; name: string; kind: string }
+export interface MemorySpace {
+  name: string;
+  containerTag: string;
+  visibility?: string;
+  emoji?: string;
+  description?: string;
+  documentCount?: number;
+  memoryCount?: number;
+}
+export interface MemoryStatus {
+  state: "signed-out" | "connected" | string;
+  credentialKind?: "api-key" | "oauth" | string | null;
+  vaultMode?: "keychain" | "memory" | string;
+  spaces?: MemorySpace[];
+  selectedSpace?: MemorySpace | null;
+  scope?: string;
+}
+export interface MemoryGrantChange { canvasId: string; nodeId: string; intentId: string; state: "active" | "inactive" }
 
 export default api;
