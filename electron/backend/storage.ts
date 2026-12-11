@@ -150,6 +150,20 @@ export function parseAuthorizeToken(stdout: string): string | null {
 // handlers
 // ---------------------------------------------------------------------------
 
+/** rclone prints the browser URL asynchronously; wait briefly for it. */
+async function waitForAuthorizeUrl(
+  pending: { output: string },
+  timeoutMs = 5000,
+): Promise<string | null> {
+  const startedAt = Date.now();
+  for (;;) {
+    const url = /https?:\/\/[^\s"']+/.exec(pending.output)?.[0] ?? null;
+    if (url) return url;
+    if (Date.now() - startedAt >= timeoutMs) return null;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
 export function makeStorageHandlers(deps: W1Deps): RegisteredHandler[] {
   const { spawn, now } = deps;
 
@@ -316,7 +330,10 @@ export function makeStorageHandlers(deps: W1Deps): RegisteredHandler[] {
         } catch (e) {
           return handlerError(`could not start rclone authorize: ${(e as Error)?.message ?? e}`);
         }
-        const pending = { child, remote: type, output: "", startedAt: now() };
+        const remoteName = remote.trim();
+        if (!remoteName) return badParams("remote required");
+        if (/[\r\n\[\]]/.test(remoteName)) return badParams("remote name may not contain brackets or newlines");
+        const pending = { child, remote: remoteName, type, output: "", startedAt: now() };
         pendingConnect = pending;
         child.stdout?.on?.("data", (chunk: Buffer | string) => {
           pending.output += String(chunk);
@@ -330,15 +347,17 @@ export function makeStorageHandlers(deps: W1Deps): RegisteredHandler[] {
           if (!finished) return;
           const token = parseAuthorizeToken(finished.output);
           if (token) {
-            // The token is appended to the config as a [remote] section.
+            // The token is appended to the config as a [remote-name] section.
             const conf = existsSync(rcloneConfig()) ? readFileSync(rcloneConfig(), "utf8") : "";
-            writeFileSync(rcloneConfig(), `${conf}\n[${type}]\ntype = ${type}\n${token}\n`, "utf8");
+            const section = `\n[${finished.remote}]\ntype = ${type}\n${token}\n`;
+            // `type` is captured from this connection; `finished.type` equals it.
+            writeFileSync(rcloneConfig(), `${conf}${section}`, "utf8");
           }
           void code;
         });
         // The browser URL rclone prints is what the user has to open.
-        const url = /https?:\/\/[^\s"']+/.exec(pending.output)?.[0] ?? null;
-        return { status: "authorizing", remote: type, ...(url ? { url } : {}) };
+        const url = await waitForAuthorizeUrl(pending);
+        return { status: "authorizing", remote: pending.remote, ...(url ? { url } : {}) };
       },
     },
     {

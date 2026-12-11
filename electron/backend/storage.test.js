@@ -211,7 +211,8 @@ test("connect refuses an unsupported remote type and drives the real rclone auth
   fs.writeFileSync(path.join(binDir, "rclone"), "#!/bin/sh\nexit 0\n", "utf8");
   const ok = await call("storage.connect", { remote: "x", type: "dropbox" });
   assert.equal(ok.status, "authorizing");
-  assert.equal(ok.remote, "dropbox");
+  // `remote` echoes the remote NAME; `type` is what authorize ran.
+  assert.equal(ok.remote, "x");
   assert.equal(state.spawns.length, 1);
   assert.ok(state.spawns[0].args.includes("authorize"));
   assert.ok(state.spawns[0].args.includes("dropbox"));

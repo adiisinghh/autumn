@@ -199,20 +199,32 @@ export const api = {
 
   /** Wave-5 surfaces: the projects, the storage, the memory, the team, the sessions, the voice. */
   projects: {
-    recents: () => call<{ recents: Array<{ path: string; name: string; kind: string; lastOpenedAt: number; missing?: boolean }> }>("projects.recents", {}),
-    open: (p: { path: string }) => call<{ project: Record<string, unknown> }>("projects.open", p as Params),
-    create: (p: { name: string; parent?: string; kind?: string }) => call<{ path: string }>("projects.create", p as Params),
-    clone: (p: { url: string; name?: string; parent?: string }) => call<{ path: string }>("projects.clone", p as Params),
-    scanRoutes: (p: { path: string; framework?: string }) => call<{ routes: Array<{ routePath: string; filePath: string }> }>("projects.scanRoutes", p as Params),
-    forget: (p: { path: string }) => call<{ ok: boolean }>("projects.forgetRecent", p as Params),
+    pickFolder: (p: Record<string, unknown> = {}) => call<unknown>("projects.pickFolder", p as Params),
+    recents: () => call<{ recents: ProjectRecent[] }>("projects.recents", {}),
+    defaultDir: () => call<{ path: string }>("projects.defaultDir", {}),
+    open: (p: { path: string }) => call<{ project: ProjectRecent }>("projects.open", p as Params),
+    create: (p: { name: string; parent?: string; kind?: string }) => call<{ path: string; project?: ProjectRecent }>("projects.create", p as Params),
+    clone: (p: { url: string; name?: string; parent?: string }) => call<{ path: string; project?: ProjectRecent }>("projects.clone", p as Params),
+    scanRoutes: (p: { path: string; framework?: string }) => call<{ routes: ProjectRoute[] }>("projects.scanRoutes", p as Params),
+    flutterRoutes: (p: { path: string }) => call<{ routes: ProjectRoute[] }>("projects.flutterRoutes", p as Params),
+    rnRoutes: (p: { path: string }) => call<{ routes: ProjectRoute[] }>("projects.rnRoutes", p as Params),
+    detectPreview: (p: { path: string }) => call<{ preview: unknown }>("projects.detectPreview", p as Params),
+    prepareSetup: (p: { path: string }) => call<{ setup: unknown }>("projects.prepareSetup", p as Params),
+    relocateRecent: (p: { oldPath: string; newPath: string }) => call<{ ok: boolean; info: ProjectRecent }>("projects.relocateRecent", p as Params),
+    forgetRecent: (p: { path: string }) => call<{ ok: boolean; path?: string }>("projects.forgetRecent", p as Params),
+    forget: (p: { path: string }) => call<{ ok: boolean }>("projects.forgetRecent", p as Params), // alias
+    discoverApps: (p: { path: string }) => call<{ apps: DiscoveredApp[] }>("projects.discoverApps", p as Params),
+    openIsolated: (p: { path: string; branch?: string }) => call<{ path: string; branch: string; project?: ProjectRecent }>("projects.openIsolated", p as Params),
+    newChildLocation: (p: { parent: string; name?: string }) => call<{ path: string }>("projects.newChildLocation", p as Params),
   },
 
   storage: {
     ensure: () => call<{ ready: boolean; path?: string; version?: string; verified?: boolean; reason?: string }>("storage.ensure", {}),
-    remotes: () => call<Array<{ name: string; type: string }>>("storage.remotes", {}),
+    remotes: () => call<StorageRemote[] | { supported: false; reason?: string }>("storage.remotes", {}),
     connect: (p: { remote: string; type?: string }) => call<{ status: string; remote: string; url?: string }>("storage.connect", p as Params),
+    cancelConnect: () => call<{ cancelled: boolean }>("storage.cancelConnect", {}),
     disconnect: (p: { remote: string }) => call<{ disconnected: boolean }>("storage.disconnect", p as Params),
-    list: (p: { remote: string; path?: string }) => call<Array<{ name: string; path: string; isDirectory: boolean; size?: number }>>("storage.list", p as Params),
+    list: (p: { remote: string; path?: string }) => call<StorageEntry[]>("storage.list", p as Params),
     importToLibrary: (p: { remote: string; path?: string; targetDir: string }) => call<{ path: string; bytes: number }>("storage.importToLibrary", p as Params),
   },
 
@@ -385,5 +397,17 @@ export const api = {
       call<{ sessionId: string }>("sessions.importSession", p as Params),
   },
 };
+
+export interface StorageRemote { name: string; type: string }
+export interface StorageEntry { name: string; path: string; isDirectory: boolean; size?: number; updatedAt?: string }
+export interface ProjectRecent {
+  path: string;
+  name: string;
+  kind: string;
+  lastOpenedAt: number;
+  missing?: boolean;
+}
+export interface ProjectRoute { routePath: string; filePath: string }
+export interface DiscoveredApp { path: string; name: string; kind: string }
 
 export default api;

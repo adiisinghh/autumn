@@ -33,6 +33,7 @@ import { api } from "@/lib/autumn/bridge";
 import { useAutumnStore } from "@/lib/autumn/store";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { ProjectsPanel } from "@/components/autumn/ProjectsPanel";
 import { cn } from "@/lib/utils";
 
 type Status = "idle" | "loading" | "ready" | "absent" | "error";
@@ -105,6 +106,13 @@ export function StudioTab() {
   const [remotes, setRemotes] = useState<Array<{ name: string; type: string }>>([]);
   const [members, setMembers] = useState<Array<{ nodeId: string; role?: string; status?: string }>>([]);
   const [remoteName, setRemoteName] = useState("");
+  const [remoteType, setRemoteType] = useState<"drive" | "dropbox" | "onedrive">("drive");
+  const [remotePath, setRemotePath] = useState("");
+  const [remoteEntries, setRemoteEntries] = useState<Array<{ name: string; path: string; isDirectory: boolean; size?: number }>>([]);
+  const [remoteError, setRemoteError] = useState<string | null>(null);
+  const [remoteLoading, setRemoteLoading] = useState(false);
+  const [importTarget, setImportTarget] = useState("");
+  const [importSourcePath, setImportSourcePath] = useState("");
 
   /** Read the live state of every subsystem through the facade. */
   const refresh = useCallback(async () => {
@@ -126,7 +134,8 @@ export function StudioTab() {
     // is up — an honest error is fine, a fake list is not.
     if (settled<{ ready: boolean }>(2)?.ready) {
       try {
-        setRemotes(await api.storage.remotes());
+        const remotesResult = await api.storage.remotes();
+        setRemotes(Array.isArray(remotesResult) ? remotesResult : []);
       } catch {
         setRemotes([]);
       }
@@ -217,6 +226,31 @@ export function StudioTab() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    if (importTarget) return;
+    void api.fs.places()
+      .then(({ places }) => {
+        const home = places.find((p) => p.name === "Home")?.path ?? places[0]?.path ?? "";
+        setImportTarget(home);
+      })
+      .catch(() => {});
+  }, [importTarget]);
+
+  const loadRemote = useCallback(async (remote = remoteName, path = remotePath) => {
+    if (!remote.trim()) return;
+    setRemoteLoading(true);
+    setRemoteError(null);
+    try {
+      const entries = await api.storage.list({ remote: remote.trim(), path });
+      setRemoteEntries(entries);
+    } catch (e) {
+      setRemoteEntries([]);
+      setRemoteError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRemoteLoading(false);
+    }
+  }, [remoteName, remotePath]);
 
   /** Run an action, then re-read the real state. */
   const act = async (key: string, fn: () => Promise<unknown>, message: string) => {
@@ -385,28 +419,146 @@ export function StudioTab() {
           </div>
         )}
         {storage.status === "ready" && (
-          <div className="flex gap-1.5">
-            <input
-              value={remoteName}
-              onChange={(e) => setRemoteName(e.target.value)}
-              placeholder="remote name"
-              className="h-7 min-w-0 flex-1 rounded-md border border-border/60 bg-background/60 px-2 font-mono text-[10px] outline-none"
-              spellCheck={false}
-            />
+          <div className="space-y-1.5">
+            <div className="flex gap-1.5">
+              <input
+                value={remoteName}
+                onChange={(e) => setRemoteName(e.target.value)}
+                placeholder="remote name"
+                className="h-7 min-w-0 flex-1 rounded-md border border-border/60 bg-background/60 px-2 font-mono text-[10px] outline-none"
+                spellCheck={false}
+              />
+              <select
+                value={remoteType}
+                onChange={(e) => setRemoteType(e.target.value as typeof remoteType)}
+                className="h-7 rounded-md border border-border/60 bg-background/60 px-1.5 text-[10px]"
+                aria-label="Remote type"
+              >
+                <option value="drive">drive</option>
+                <option value="dropbox">dropbox</option>
+                <option value="onedrive">onedrive</option>
+              </select>
+            </div>
+            <div className="flex gap-1.5">
             <Button
               size="sm"
               variant="outline"
               className="h-7 text-[11px] shrink-0"
               disabled={busy === "connect" || remoteName.trim().length === 0}
               onClick={() =>
-                void act(
-                  "connect",
-                  () => api.storage.connect({ remote: remoteName.trim(), type: "drive" }),
-                  `The browser opened for ${remoteName.trim()} — finish the sign-in there`,
-                )
+                void (async () => {
+                  setBusy("connect");
+                  try {
+                    const r = await api.storage.connect({ remote: remoteName.trim(), type: remoteType });
+                    if (r.url) {
+                      window.open(r.url, "_blank", "noreferrer");
+                      toast.success(`The browser opened for ${remoteName.trim()} — finish the sign-in there`);
+                    } else {
+                      toast.success(`Connection started for ${remoteName.trim()}`);
+                    }
+                    await refresh();
+                  } catch (e) {
+                    toast.error(e instanceof Error ? e.message : String(e));
+                  } finally {
+                    setBusy(null);
+                  }
+                })()
               }
             >
               Connect
+            </Button>
+            {busy === "connect" && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 text-[11px]"
+                onClick={() => void api.storage.cancelConnect().catch(() => {})}
+              >
+                Cancel
+              </Button>
+            )}
+            </div>
+          </div>
+        )}
+        {storage.status === "ready" && remotes.length > 0 && (
+          <div className="space-y-1.5 border-t border-border/40 pt-2">
+            <div className="text-[9px] uppercase tracking-wider text-muted-foreground/60 font-medium">Browse remote</div>
+            <div className="flex gap-1.5">
+              <select
+                value={remoteName}
+                onChange={(e) => { setRemoteName(e.target.value); setRemotePath(""); setRemoteEntries([]); }}
+                className="h-7 flex-1 min-w-0 rounded-md border border-border/60 bg-background/60 px-1.5 text-[10px]"
+                aria-label="Remote"
+              >
+                {!remotes.some((r) => r.name === remoteName) && <option value={remoteName}>{remoteName || "pick a remote"}</option>}
+                {remotes.map((r) => <option key={r.name} value={r.name}>{r.name}</option>)}
+              </select>
+              <Button size="sm" variant="outline" className="h-7 text-[11px]" disabled={remoteLoading || !remoteName.trim()} onClick={() => void loadRemote()}>
+                {remoteLoading ? "…" : "List"}
+              </Button>
+            </div>
+            <input
+              value={remotePath}
+              onChange={(e) => setRemotePath(e.target.value)}
+              placeholder="remote folder"
+              className="w-full h-7 rounded-md border border-border/60 bg-background/60 px-2 font-mono text-[10px] outline-none"
+              spellCheck={false}
+            />
+            {remoteError && <div className="text-[10px] text-rose-300">{remoteError}</div>}
+            {remoteEntries.length > 0 && (
+              <div className="max-h-32 overflow-y-auto rounded-md border border-border/40 divide-y divide-border/30">
+                {remoteEntries.slice(0, 50).map((entry) => (
+                  <button
+                    key={`${entry.path}:${entry.name}`}
+                    onClick={() => {
+                      if (entry.isDirectory) { setRemotePath(entry.path); void loadRemote(remoteName, entry.path); }
+                      else setImportSourcePath(entry.path);
+                    }}
+                    className="w-full text-left px-2 py-1 hover:bg-accent/30"
+                    title={entry.path}
+                  >
+                    <span className="font-mono text-[10px] truncate block">{entry.isDirectory ? "▸ " : ""}{entry.name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+        {storage.status === "ready" && remotes.length > 0 && (
+          <div className="space-y-1.5 border-t border-border/40 pt-2">
+            <div className="text-[9px] uppercase tracking-wider text-muted-foreground/60 font-medium">Import to library</div>
+            <input
+              value={importSourcePath}
+              onChange={(e) => setImportSourcePath(e.target.value)}
+              placeholder="remote file (or folder? files)"
+              className="w-full h-7 rounded-md border border-border/60 bg-background/60 px-2 font-mono text-[10px] outline-none"
+              spellCheck={false}
+            />
+            <input
+              value={importTarget}
+              onChange={(e) => setImportTarget(e.target.value)}
+              placeholder="local target folder"
+              className="w-full h-7 rounded-md border border-border/60 bg-background/60 px-2 font-mono text-[10px] outline-none"
+              spellCheck={false}
+            />
+            <Button
+              size="sm"
+              variant="outline"
+              className="w-full h-7 text-[11px]"
+              disabled={busy === "import" || !remoteName.trim() || !importTarget.trim()}
+              onClick={() =>
+                void act(
+                  "import",
+                  () => api.storage.importToLibrary({
+                    remote: remoteName.trim(),
+                    path: importSourcePath || remotePath || undefined,
+                    targetDir: importTarget.trim(),
+                  }),
+                  "The remote file was copied into your local library",
+                )
+              }
+            >
+              <Download className="size-3 mr-1" /> {busy === "import" ? "Copying…" : "Import"}
             </Button>
           </div>
         )}
@@ -416,7 +568,21 @@ export function StudioTab() {
             variant="outline"
             className="w-full h-7 text-[11px]"
             disabled={busy === "storage"}
-            onClick={() => void act("storage", () => api.storage.ensure(), "The rclone sidecar is ready")}
+            onClick={() =>
+              void (async () => {
+                setBusy("storage");
+                try {
+                  const r = await api.storage.ensure();
+                  if (r.ready) toast.success("The rclone sidecar is ready");
+                  else toast.error(String(r.reason ?? "the rclone sidecar could not be installed"));
+                  await refresh();
+                } catch (e) {
+                  toast.error(e instanceof Error ? e.message : String(e));
+                } finally {
+                  setBusy(null);
+                }
+              })()
+            }
           >
             <Download className="size-3 mr-1" />
             {busy === "storage" ? "Installing…" : "Install the sidecar"}
@@ -494,22 +660,7 @@ export function StudioTab() {
         </Button>
       </Section>
 
-      <Section icon={FolderOpen} title="Projects" state={projects}>
-        <div className="space-y-1">
-          {recentPaths.map((p) => (
-            <Button
-              key={p}
-              size="sm"
-              variant="ghost"
-              className="w-full h-6 justify-start text-[10px] font-mono text-muted-foreground hover:text-foreground"
-              onClick={() => void act(`project:${p}`, () => api.projects.open({ path: p }), `Opened ${p}`)}
-            >
-              <FolderOpen className="size-3 mr-1.5 shrink-0" />
-              <span className="truncate">{p}</span>
-            </Button>
-          ))}
-        </div>
-      </Section>
+      <ProjectsPanel />
 
       <div className="flex items-center gap-2 text-[9px] text-muted-foreground/60 pt-1">
         <Activity className="size-3" />
