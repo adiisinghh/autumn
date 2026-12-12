@@ -32,7 +32,9 @@ export class BridgeError extends Error {
 /** The envelope every facade call resolves to (mirrors electron/ipc/envelope.js). */
 type Envelope<T> =
   | { ok: true; result: T }
-  | { ok: false; error: { code: string; message: string; detail?: unknown } };
+  // Some handlers answer `{ok:false, error:"plain text"}` instead of the
+  // standard error object — accept that too so the panel can show the reason.
+  | { ok: false; error: { code?: string; message?: string; detail?: unknown } | string | unknown };
 
 type Params = Record<string, unknown>;
 
@@ -81,7 +83,17 @@ async function unwrap<T>(promise: Promise<Envelope<T>>): Promise<T> {
   const env = await promise;
   if (env && typeof env === "object" && "ok" in env) {
     if (env.ok) return env.result;
-    throw new BridgeError(env.error.code, env.error.message, env.error.detail);
+    const raw = env.error;
+    if (typeof raw === "string") throw new BridgeError("backend-error", raw, raw);
+    if (raw && typeof raw === "object") {
+      const err = raw as { code?: string; message?: string; detail?: unknown };
+      throw new BridgeError(
+        err.code ?? "backend-error",
+        err.message ?? (typeof err.detail === "string" ? err.detail : "the backend reported an error"),
+        err.detail,
+      );
+    }
+    throw new BridgeError("backend-error", "the backend reported an error without details", raw);
   }
   // Defensive: a raw (non-envelope) value — treat as the result itself.
   return env as T;
@@ -387,18 +399,75 @@ export const api = {
 
   /** Wave-1: sessions (electron/backend/sessions.ts) + Wave-5: the library */
   sessions: {
-    read: (p: { sessionId: string }) =>
-      call<{ id: string; engine: string; title: string; messages: unknown[] }>("sessions.read", p as Params),
+    read: (p: { sessionId: string }) => call<SessionDetail>("sessions.read", p as Params),
     importedList: (p: { canvasId: string }) =>
-      call<{ sessions: { id: string; title: string; engine: string }[] }>("sessions.importedList", p as Params),
-    library: () => call<{ sessions: unknown[]; warnings?: string[] }>("sessions.library", {}),
-    list: (p: { engine?: string } = {}) => call<unknown[]>("sessions.list", p as Params),
-    search: (p: { pattern: string }) => call<unknown[]>("sessions.search", p as Params),
-    importLibrary: () => call<{ imported: number; total: number; warnings: string[] }>("sessions.importLibrary", {}),
-    importSession: (p: { canvasId: string; externalId: string; engine?: string }) =>
-      call<{ sessionId: string }>("sessions.importSession", p as Params),
+      call<{ sessions: ImportedSessionEntry[] }>("sessions.importedList", p as Params),
+    library: (p: { canvasId?: string } = {}) =>
+      call<{ sessions: LibraryEntry[]; warnings?: string[] }>("sessions.library", p as Params),
+    list: (p: { engine?: string } = {}) => call<PortableSession[]>("sessions.list", p as Params),
+    search: (p: { pattern: string }) => call<PortableSessionHit[]>("sessions.search", p as Params),
+    importLibrary: (p: { canvasId?: string } = {}) =>
+      call<{ imported: number; total: number; warnings: string[]; cancelled?: boolean }>(
+        "sessions.importLibrary",
+        p as Params,
+      ),
+    importSession: (p: { canvasId: string; externalId: string; engine?: string; title?: string }) =>
+      call<{ sessionId: string; imported?: boolean }>("sessions.importSession", p as Params),
   },
 };
+
+/** A portable session found in another agent's local transcript store. */
+export interface PortableSession {
+  harness: string;
+  sessionId: string;
+  title: string;
+  cwd: string | null;
+  cwdExists?: boolean;
+  lastActive: number;
+  sizeBytes: number;
+  tracked: boolean;
+}
+
+/** A portable session from a search — with its matching transcript lines. */
+export interface PortableSessionHit extends PortableSession {
+  hits: string[];
+}
+
+/** An entry in <userData>/session-library.json (the import index). */
+export interface LibraryEntry {
+  sessionId: string;
+  sourceId: string;
+  harness?: string;
+  title: string;
+  lastActive: number;
+  cwd?: string | null;
+  sizeBytes?: number;
+}
+
+/** An imported session's identity in a canvas (the DB row). */
+export interface ImportedSessionEntry {
+  id: string;
+  externalId: string | null;
+  engine: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** An imported session with its messages, read through sessions.read. */
+export interface SessionDetail {
+  id: string;
+  canvasId: string;
+  nodeId: string | null;
+  engine: string;
+  externalId: string | null;
+  title: string;
+  path: string | null;
+  messages: unknown[];
+  meta: unknown;
+  createdAt: number;
+  updatedAt: number;
+}
 
 export interface StorageRemote { name: string; type: string }
 export interface StorageEntry { name: string; path: string; isDirectory: boolean; size?: number; updatedAt?: string }

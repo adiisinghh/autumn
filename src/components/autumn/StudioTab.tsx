@@ -20,7 +20,6 @@ import {
   Download,
   FolderOpen,
   HardDrive,
-  Library,
   Mic,
   RefreshCw,
   Trash2,
@@ -36,6 +35,7 @@ import { Badge } from "@/components/ui/badge";
 import { ProjectsPanel } from "@/components/autumn/ProjectsPanel";
 import { MemoryPanel } from "@/components/autumn/MemoryPanel";
 import { TeamPanel } from "@/components/autumn/TeamPanel";
+import { SessionsPanel } from "@/components/autumn/SessionsPanel";
 import { cn } from "@/lib/utils";
 
 type Status = "idle" | "loading" | "ready" | "absent" | "error";
@@ -94,7 +94,6 @@ export function StudioTab() {
   const [memory, setMemory] = useState<SubsystemState>({ status: "idle", detail: "Checking the memory provider…" });
   const [storage, setStorage] = useState<SubsystemState>({ status: "idle", detail: "Checking the storage sidecar…" });
   const [team, setTeam] = useState<SubsystemState>({ status: "idle", detail: "Checking the team…" });
-  const [sessions, setSessions] = useState<SubsystemState>({ status: "idle", detail: "Checking the session library…" });
   const [projects, setProjects] = useState<SubsystemState>({ status: "idle", detail: "Checking the projects…" });
   const [busy, setBusy] = useState<string | null>(null);
   const [apiKey, setApiKey] = useState("");
@@ -123,7 +122,6 @@ export function StudioTab() {
       api.memory.status(),
       api.storage.ensure(),
       api.autopilot.snapshot(),
-      api.sessions.library(),
       api.projects.recents(),
     ]);
 
@@ -203,17 +201,7 @@ export function StudioTab() {
           },
     );
 
-    const ss = settled<{ sessions: unknown[]; warnings?: string[] }>(4);
-    setSessions(
-      ss
-        ? {
-            status: ss.sessions.length ? "ready" : "absent",
-            detail: `${ss.sessions.length} imported session(s) from your other agents.${ss.warnings?.length ? ` ${ss.warnings[0]}` : ""}`,
-          }
-        : { status: "error", detail: "The session backend is not available." },
-    );
-
-    const p = settled<{ recents: Array<{ name: string; path: string }> }>(5);
+    const p = settled<{ recents: Array<{ name: string; path: string }> }>(4);
     setRecentPaths(p?.recents.slice(0, 3).map((r) => r.path) ?? []);
     setProjects(
       p
@@ -510,18 +498,7 @@ export function StudioTab() {
 
       <TeamPanel />
 
-      <Section icon={Library} title="Session library" state={sessions}>
-        <Button
-          size="sm"
-          variant="outline"
-          className="w-full h-7 text-[11px]"
-          disabled={busy === "sessions"}
-          onClick={() => void act("sessions", () => api.sessions.importLibrary(), "The local session stores were scanned")}
-        >
-          <RefreshCw className="size-3 mr-1" />
-          {busy === "sessions" ? "Scanning…" : "Scan your other agents"}
-        </Button>
-      </Section>
+      <SessionsPanel />
 
       <ProjectsPanel />
 

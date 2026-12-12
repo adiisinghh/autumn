@@ -40,6 +40,8 @@ member controls (retry, stop, release) in the Studio tab.
 
 **Done since:** the team panel (start/stop team, members + roles + statuses + worker reports, per-member retry/stop/release, `onChanged`, retry `stuck`, real agent process per member, honest `needs-setup`, isolated worktree + repo root + one real Git repo).
 
+**Done since:** the session library panel (5.6) searches the other agents' local transcripts (Claude Code, Codex, Pi, Amp, Grok) through `sessions.list` / `sessions.search`, previews the hit lines, scans and shows the index with its warnings (`sessions.importLibrary` / `sessions.library`), and imports a session into the current canvas (`sessions.importSession`). The imported record is read with `sessions.read` — import copies metadata only, never the transcript body — and the panel says so. All calls go through the facade, with honest loading/empty/error/no-bridge states and the discovery bounds shown in small text.
+
 The backend is finished; the app does not show most of it. Today the sidebar
 has six tabs (resources, skills, backends, design, chat, notifications) and the
 renderer calls about a dozen namespaces: `activity`, `artifacts`, `canvas`,
@@ -115,7 +117,7 @@ The view: the members, their roles, their status (`working`, `needs-input`,
 **Acceptance:** a team can be started from the UI, the members' progress
 streams in, and a stuck member can be retried.
 
-### 5.6 The session library panel
+### 5.6 The session library panel (done)
 
 `sessions.list`, `sessions.search`, `sessions.library`,
 `sessions.importLibrary`, `sessions.read`, `sessions.importSession`.

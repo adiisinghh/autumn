@@ -228,6 +228,30 @@ test("connect refuses an unsupported remote type and drives the real rclone auth
   assert.equal(state.spawns[0].proc.killed, true, "the authorize process is really killed");
 });
 
+test("connect writes a valid rclone config line and locks its permissions", async () => {
+  useTempUserData();
+  const { call, state } = build();
+  const binDir = path.join(require("./store.ts").userDataDir(), "rclone", "bin");
+  fs.mkdirSync(binDir, { recursive: true });
+  fs.writeFileSync(path.join(binDir, "rclone"), "#!/bin/sh\nexit 0\n", "utf8");
+  const pending = call("storage.connect", { remote: "myDrive", type: "drive" });
+  const proc = state.spawns[0].proc;
+  setImmediate(() => {
+    proc.emitOut("https://accounts.example.test/auth\n---> {\"access_token\":\"tok\",\"token_type\":\"bearer\"} <---\n");
+    proc.emitExit(0);
+  });
+  const ok = await pending;
+  assert.equal(ok.status, "authorizing");
+  assert.equal(ok.remote, "myDrive");
+  assert.match(ok.url, /accounts\.example\.test/);
+  const config = path.join(require("./store.ts").userDataDir(), "rclone", "rclone.conf");
+  const content = fs.readFileSync(config, "utf8");
+  assert.match(content, /\[myDrive\]/);
+  assert.match(content, /type = drive/);
+  assert.match(content, /token = \{\"access_token\":\"tok\"/, "rclone needs key = value, not a bare JSON line");
+  assert.equal(fs.statSync(config).mode & 0o777, 0o600);
+});
+
 test("remotes reads the real rclone output", async () => {
   useTempUserData();
   const { call, state } = build();

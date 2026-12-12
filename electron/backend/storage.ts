@@ -20,7 +20,7 @@
 //   parsers             listremotes → "name: type"; lsjson → {name,path,isDirectory,size,updatedAt};
 //                       the authorize token is JSON between "---> {…} <---"
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { RegisteredHandler } from "./handlers";
@@ -349,9 +349,13 @@ export function makeStorageHandlers(deps: W1Deps): RegisteredHandler[] {
           if (token) {
             // The token is appended to the config as a [remote-name] section.
             const conf = existsSync(rcloneConfig()) ? readFileSync(rcloneConfig(), "utf8") : "";
-            const section = `\n[${finished.remote}]\ntype = ${type}\n${token}\n`;
-            // `type` is captured from this connection; `finished.type` equals it.
-            writeFileSync(rcloneConfig(), `${conf}${section}`, "utf8");
+            // rclone config is `key = value`, not a bare JSON line. Writing
+            // the token as its own line would leave a section that cannot
+            // authenticate while `connect` still reports success.
+            const section = `\n[${finished.remote}]\ntype = ${type}\ntoken = ${token}\n`;
+            const config = rcloneConfig();
+            writeFileSync(config, `${conf}${section}`, { encoding: "utf8", mode: 0o600 });
+            try { chmodSync(config, 0o600); } catch { /* best effort on Windows */ }
           }
           void code;
         });
