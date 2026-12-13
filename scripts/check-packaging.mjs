@@ -51,6 +51,12 @@ check(
   "the standalone server ships as a resource (it is executed)",
   (builderConfig.extraResources ?? []).some((r) => r.from === ".next/standalone"),
 );
+check(
+  "the optional native addon tree ships and is unpacked",
+  (builderConfig.files ?? []).some((f) => typeof f === "string" && f.includes("native/**")) &&
+    (builderConfig.asarUnpack ?? []).some((p) => p.includes("*.node")),
+  "native/**/* + **/*.node",
+);
 
 console.log("[pack:check] 2. the icon");
 try {

@@ -232,6 +232,23 @@ test("searchTranscriptLines returns the matching lines", () => {
   assert.deepEqual(searchTranscriptLines(text, "nothing"), []);
 });
 
+test("the native txcript helper matches the TS line matcher when installed", () => {
+  const { loadTxcript } = require("./txcript.ts");
+  const native = loadTxcript();
+  if (!native) return; // the optional addon is not built on this machine
+  for (const [text, pattern] of [
+    ["one\nNeedle here\n\nNEEDLE again\n", "needle"],
+    ["alpha\nbeta\n", "nothing"],
+    ["cwd=/tmp/x\nneedle: the finder\n", "the finder"],
+  ]) {
+    assert.deepEqual(
+      native.searchTranscriptLines(text, pattern),
+      searchTranscriptLines(text, pattern),
+      `parity for ${pattern}`,
+    );
+  }
+});
+
 // ---------------------------------------------------------------------------
 // the parsers
 // ---------------------------------------------------------------------------

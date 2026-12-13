@@ -9,6 +9,8 @@
     "start": "node .next/standalone/server.js",
     "lint": "eslint .",
     "test": "node --test \"electron/ipc/*.test.js\" \"electron/backend/*.test.js\"",
+    "bench:sessions": "node scripts/bench-session-search.mjs",
+    "txcript:build": "cargo build --release --manifest-path native/txcript/Cargo.toml && node scripts/copy-txcript.mjs",
     "ipc:manifest": "node scripts/gen-ipc-manifest.mjs",
     "db:push": "prisma db push",
     "db:generate": "prisma generate",

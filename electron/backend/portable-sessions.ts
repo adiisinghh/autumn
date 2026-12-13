@@ -40,6 +40,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 import { userDataDir } from "./store";
+import { isAsciiPattern, loadTxcript, nativeSearchFiles, type NativeSearchSpec } from "./txcript";
 
 // ---------------------------------------------------------------------------
 // the bounds
@@ -432,6 +433,8 @@ export interface PortableSession {
   sizeBytes: number;
   title: string;
   tracked: boolean;
+  /** Primary transcript path, when known (used by the native search path). */
+  file?: string;
 }
 
 const statEntry = (entry: StoreEntry): { mtimeMs: number; size: number } | null => {
@@ -480,6 +483,7 @@ const toSession = (entry: StoreEntry, knownIds: Set<string>): PortableSession | 
     sizeBytes: entry.sizeBytes,
     title: title ?? fallbackTitle(cwd),
     tracked: knownIds.has(entry.sessionId),
+    file: sourcePrimaryPath(entry.harness, entry.file),
   };
 };
 
@@ -542,26 +546,37 @@ export async function searchPortableSessions(
     s.title.toLowerCase().includes(q) ||
     (s.cwd ?? "").toLowerCase().includes(q) ||
     s.sessionId.toLowerCase().includes(q);
-  const refById = new Map<string, string>();
-  for (const h of PORTABLE_HARNESSES) {
-    for (const c of walkStore(roots, h)) refById.set(`${h}:${c.sessionId}`, c.file);
-  }
-  const out: Array<PortableSession & { hits: string[] }> = [];
+  // Discovery already resolves each session's primary transcript path; no
+  // second walk is needed just to rebuild a ref map.
   let opened = 0;
+  const specs: NativeSearchSpec[] = [];
+  for (const s of all) {
+    if (opened >= SEARCH_FILES_CAP || s.sizeBytes > SEARCH_MAX_BYTES || !s.file) continue;
+    opened++;
+    specs.push({ key: `${s.harness}:${s.sessionId}`, path: s.file });
+  }
+  const native = isAsciiPattern(pattern) ? loadTxcript() : null;
+  const nativeHits = native
+    ? new Map(nativeSearchFiles(native, pattern, specs).map((r) => [r.key, r.hits]))
+    : null;
+
+  const out: Array<PortableSession & { hits: string[] }> = [];
+  opened = 0;
   for (const s of all) {
     let hits: string[] = [];
-    if (opened < SEARCH_FILES_CAP && s.sizeBytes <= SEARCH_MAX_BYTES) {
-      const ref = refById.get(`${s.harness}:${s.sessionId}`);
-      if (ref) {
-        opened++;
-        try {
-          const text = readFileSync(sourcePrimaryPath(s.harness, ref), "utf8");
-          hits = searchTranscriptLines(text, pattern)
-            .slice(0, HITS_PER_SESSION)
-            .map((line) => (line.length > HIT_LINE_CAP ? `${line.slice(0, HIT_LINE_CAP)} …` : line));
-        } catch {
-          hits = [];
-        }
+    if (nativeHits) {
+      hits = (nativeHits.get(`${s.harness}:${s.sessionId}`) ?? [])
+        .slice(0, HITS_PER_SESSION)
+        .map((line) => (line.length > HIT_LINE_CAP ? `${line.slice(0, HIT_LINE_CAP)} …` : line));
+    } else if (opened < SEARCH_FILES_CAP && s.sizeBytes <= SEARCH_MAX_BYTES && s.file) {
+      opened++;
+      try {
+        const text = readFileSync(s.file, "utf8");
+        hits = searchTranscriptLines(text, pattern)
+          .slice(0, HITS_PER_SESSION)
+          .map((line) => (line.length > HIT_LINE_CAP ? `${line.slice(0, HIT_LINE_CAP)} …` : line));
+      } catch {
+        hits = [];
       }
     }
     if (hits.length || metaHit(s)) out.push({ ...s, hits });

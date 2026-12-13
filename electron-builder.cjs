@@ -80,6 +80,9 @@ module.exports = {
     // The GENERATED Prisma client (prisma/generated) — it carries its own
     // query engine and schema, so it is shipped as part of the app tree.
     "prisma/generated/**/*",
+    // Optional native addons (the txcript search spike); must stay outside
+    // the asar via asarUnpack below.
+    "native/**/*",
     // The runtime config the packaged app reads.
     "resources/**/*",
     "package.json",
