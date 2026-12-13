@@ -26,7 +26,7 @@ electron/backend/sessions.ts             the methods
 | `sessions.engineStatus` | Whether an engine has sessions here. |
 | `sessions.peekChat` | The messages of a chat node. |
 | `sessions.historyPage` / `sessions.historyDetail` | The paginated history. |
-| `sessions.importBatchStart` / `Status` / `Retry` / `Cancel` | A batch import. |
+| `sessions.importBatchStart` / `Status` / `Retry` / `Cancel` | A **real** batch import: a canvas session row, a status record, and a scan of the local stores; status/progress come from that scan (unknown batch → `not-found`), cancel/retry mutate the record, and completion is only reported after the scan really finishes. |
 | `sessions.importBindDocument` | Bind an imported session to a document. |
 | `sessions.folderFacts` | What kind of folder each path is. |
 

@@ -31,6 +31,7 @@ function build(overrides = {}) {
         (!where?.externalId || s.externalId === where.externalId)),
       findUnique: async ({ where: { id } }) => state.sessions.find((s) => s.id === id) ?? null,
       create: async ({ data }) => { const s = { id: `s${state.sessions.length + 1}`, ...data, createdAt: new Date(400), updatedAt: new Date(400) }; state.sessions.push(s); state.created.push(s); return s; },
+      update: async ({ where, data }) => { const s = state.sessions.find((row) => row.id === where.id); if (!s) throw new Error("no session to update"); Object.assign(s, data, { updatedAt: new Date(500) }); return s; },
       count: async () => state.sessions.length,
     },
     message: {
@@ -133,6 +134,104 @@ test("sessions.importBatchStart creates a session and emits started", async () =
   assert.ok(res.batchId);
   const batch = state.emitted.find(([id]) => id === "sessions.onImportBatch");
   assert.equal(batch[1].stage, "started");
+});
+
+/** Let a background batch scan settle (the scan awaits fake Prisma promises). */
+const settleBatch = async () => {
+  for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+};
+
+test("an import batch reports only real status; unknown id is not-found", async () => {
+  const { useTempUserData } = require("./store.ts");
+  useTempUserData();
+  const { call } = build();
+  const missing = await call("sessions.importBatchStatus", { batchId: "batch-nope" });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.error.code, "not-found");
+
+  const started = await call("sessions.importBatchStart", { canvasId: "c", source: "definitely-no-such-session" });
+  assert.equal(started.status, "started");
+  await settleBatch();
+  const status = await call("sessions.importBatchStatus", { batchId: started.batchId });
+  assert.equal(status.status, "completed", "the scan really finished");
+  assert.equal(status.progress, 100);
+  assert.equal(status.sessionId, started.sessionId);
+  assert.equal(typeof status.total, "number");
+});
+
+test("an import batch really imports a discovered session and can be bound to a document", async () => {
+  const { useTempUserData } = require("./store.ts");
+  const os = require("node:os");
+  const fs = require("node:fs");
+  const path = require("node:path");
+  useTempUserData();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "autumn-batch-"));
+  const projects = path.join(home, "projects", "demo");
+  fs.mkdirSync(projects, { recursive: true });
+  const id = "11111111-2222-3333-4444-555555555555";
+  fs.writeFileSync(path.join(projects, `${id}.jsonl`), [
+    JSON.stringify({ type: "summary", summary: "Finder migration" }),
+    JSON.stringify({ type: "user", message: { content: "x".repeat(600) }, cwd: projects }),
+  ].join("\n"), "utf8");
+  const previous = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = home;
+  try {
+    const { call, state } = build();
+    const started = await call("sessions.importBatchStart", { canvasId: "c", source: "Finder migration", engine: "claude" });
+    await settleBatch();
+    const status = await call("sessions.importBatchStatus", { batchId: started.batchId });
+    assert.equal(status.status, "completed");
+    assert.equal(status.imported, 1, "the discovered session really became a DB row");
+    const imported = state.sessions.find((s) => s.externalId === id);
+    assert.ok(imported, "the harness session id is the externalId");
+    assert.equal(imported.title, "Finder migration");
+
+    const bound = await call("sessions.importBindDocument", { batchId: started.batchId, documentId: "doc-7" });
+    assert.equal(bound.ok, true);
+    const batchRow = state.sessions.find((s) => s.id === started.sessionId);
+    assert.equal(JSON.parse(batchRow.meta).documentId, "doc-7", "the document id is really persisted on the batch session");
+  } finally {
+    if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = previous;
+  }
+});
+
+test("an import batch can be cancelled and retried with real state", async () => {
+  const { useTempUserData } = require("./store.ts");
+  const os = require("node:os");
+  const fs = require("node:fs");
+  const path = require("node:path");
+  useTempUserData();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "autumn-batch-cancel-"));
+  const projects = path.join(home, "projects", "demo");
+  fs.mkdirSync(projects, { recursive: true });
+  const id = "22222222-3333-4444-5555-666666666666";
+  fs.writeFileSync(path.join(projects, `${id}.jsonl`), [
+    JSON.stringify({ type: "summary", summary: "Only this session" }),
+    JSON.stringify({ type: "user", message: { content: "y".repeat(600) }, cwd: projects }),
+  ].join("\n"), "utf8");
+  const previous = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = home;
+  try {
+    const { call, state } = build();
+    const started = await call("sessions.importBatchStart", { canvasId: "c", source: "Only this session" });
+    const cancelled = await call("sessions.importBatchCancel", { batchId: started.batchId });
+    assert.equal(cancelled.status, "cancelled");
+    await settleBatch();
+    let status = await call("sessions.importBatchStatus", { batchId: started.batchId });
+    assert.equal(status.status, "cancelled");
+    assert.equal(state.sessions.some((s) => s.externalId === id), false, "a cancelled scan imported nothing");
+
+    const retried = await call("sessions.importBatchRetry", { batchId: started.batchId });
+    assert.equal(retried.status, "retrying");
+    await settleBatch();
+    status = await call("sessions.importBatchStatus", { batchId: started.batchId });
+    assert.equal(status.status, "completed", "the retry really finished");
+    assert.equal(status.imported, 1);
+  } finally {
+    if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = previous;
+  }
 });
 
 test("the library index is real: it is written, read back and survives a reload", async () => {

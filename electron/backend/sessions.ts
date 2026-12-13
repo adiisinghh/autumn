@@ -42,6 +42,24 @@ const validCanvas = (v: unknown): v is string =>
 const validEngine = (v: unknown): v is string =>
   typeof v === "string" && v.length > 0 && v.length <= 64 && !v.includes("\0");
 
+type BatchStatus = "started" | "running" | "cancelled" | "retrying" | "completed" | "failed";
+
+interface BatchRecord {
+  batchId: string;
+  status: BatchStatus;
+  progress: number;
+  sessionId: string;
+  source: string;
+  canvasId: string;
+  engine: string;
+  documentId?: string;
+  imported: number;
+  total: number;
+  warnings: string[];
+  error?: string;
+  abort?: AbortController;
+}
+
 export function makeSessionsHandlers(deps: W1Deps): RegisteredHandler[] {
   const { db, emit, now } = deps;
 
@@ -49,7 +67,106 @@ export function makeSessionsHandlers(deps: W1Deps): RegisteredHandler[] {
     emit("sessions.onImportBatch", { sessionId, stage, progress, ts: now(), ...(detail ?? {}) });
 
   /** The running library scan (cancellable). */
-  let libraryImport: { abort: AbortController } | null = null;
+  let libraryImport: { abort: AbortController; batchId?: string } | null = null;
+
+  /** Real import batches, keyed by batch id. No record, no status. */
+  const batches = new Map<string, BatchRecord>();
+
+  const batchEvent = (batch: BatchRecord, stage: string, detail: Record<string, unknown> = {}): void =>
+    importProgress(batch.sessionId, stage, batch.progress, { batchId: batch.batchId, source: batch.source, ...detail });
+
+  const batchView = (batch: BatchRecord) => ({
+    batchId: batch.batchId,
+    status: batch.status,
+    progress: batch.progress,
+    sessionId: batch.sessionId,
+    source: batch.source,
+    imported: batch.imported,
+    total: batch.total,
+    warnings: batch.warnings,
+    ...(batch.documentId ? { documentId: batch.documentId } : {}),
+    ...(batch.error ? { error: batch.error } : {}),
+  });
+
+  /**
+   * The REAL library scan. Used by both `sessions.importLibrary` and a batch.
+   * When a batch is given, every discovered session is actually imported into
+   * the canvas DB and progress is updated from that work — never invented.
+   */
+  const runLibraryScan = async (batch?: BatchRecord) => {
+    if (batch?.status === "cancelled") return { imported: 0, total: 0, warnings: [], cancelled: true };
+    if (libraryImport) return { ok: false, error: "a library scan is already running" };
+    const abort = new AbortController();
+    libraryImport = { abort, batchId: batch?.batchId };
+    if (batch) batch.abort = abort;
+    const warnings: string[] = [];
+    try {
+      const previous = readSessionLibrary();
+      const entries = new Map<string, LibraryEntry>();
+      for (const row of previous) entries.set(libraryEntryKey(row), row);
+      const warning = libraryWarningText();
+      if (warning) warnings.push(warning);
+      const discovered = discoverPortableSessions(defaultRoots(), new Set());
+      const source = batch?.source.trim().toLowerCase() ?? "";
+      const matched = source
+        ? discovered.filter((s) => [s.harness, s.sessionId, s.title, s.cwd ?? ""].some((v) => v.toLowerCase().includes(source)))
+        : discovered;
+      if (batch) { batch.total = matched.length; batch.warnings = warnings; }
+
+      let added = 0;
+      let indexed = 0;
+      for (const session of matched) {
+        if (abort.signal.aborted) break;
+        const entry: LibraryEntry = {
+          sessionId: session.sessionId,
+          sourceId: session.harness,
+          title: session.title,
+          lastActive: session.lastActive,
+          harness: session.harness,
+          cwd: session.cwd,
+          sizeBytes: session.sizeBytes,
+        };
+        const key = libraryEntryKey(entry);
+        if (!entries.has(key)) added++;
+        entries.set(key, entry);
+        indexed++;
+
+        if (batch) {
+          const existing = (await db.session.findMany({ where: { canvasId: batch.canvasId, externalId: session.sessionId }, take: 1 }))[0];
+          if (!existing) {
+            await db.session.create({
+              data: { canvasId: batch.canvasId, externalId: session.sessionId, engine: session.harness, title: session.title, messages: "[]" },
+            });
+            batch.imported++;
+          }
+          batch.progress = matched.length ? Math.round((indexed / matched.length) * 100) : 100;
+          batchEvent(batch, "running", { imported: batch.imported, total: matched.length, sessionId: session.sessionId });
+        }
+      }
+      if (!abort.signal.aborted) writeSessionLibrary([...entries.values()]);
+      const cancelled = abort.signal.aborted;
+      if (batch) {
+        batch.total = matched.length;
+        batch.warnings = warnings;
+        if (cancelled) {
+          batch.status = "cancelled";
+          batchEvent(batch, "cancelled", { imported: batch.imported, total: batch.total });
+        } else {
+          batch.status = "completed";
+          batch.progress = 100;
+          batchEvent(batch, "completed", { imported: batch.imported, total: batch.total });
+        }
+      }
+      return { imported: added, total: entries.size, warnings, cancelled };
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      if (batch) { batch.status = "failed"; batch.error = message; batchEvent(batch, "failed", { error: message }); }
+      return { ok: false, error: message };
+    } finally {
+      libraryImport = null;
+      if (batch) batch.abort = undefined;
+    }
+  };
 
   const handlers: RegisteredHandler[] = [
     {
@@ -150,8 +267,16 @@ export function makeSessionsHandlers(deps: W1Deps): RegisteredHandler[] {
       schema: (p) => (typeof p?.batchId === "string" ? { ok: true } : { ok: false, message: "batchId required" }),
       handler: (p) => {
         if (typeof p?.batchId !== "string") return badParams("batchId required");
-        importProgress(p.batchId, "cancelled", 100);
-        return { ok: true, batchId: p.batchId };
+        const batch = batches.get(p.batchId);
+        if (!batch) return notFound(`import batch not found: ${p.batchId}`);
+        if (["completed", "cancelled", "failed"].includes(batch.status)) {
+          return { ok: true, batchId: batch.batchId, status: batch.status };
+        }
+        if (libraryImport?.batchId === batch.batchId) libraryImport.abort.abort();
+        batch.abort?.abort();
+        batch.status = "cancelled";
+        batchEvent(batch, "cancelled", { imported: batch.imported, total: batch.total });
+        return { ok: true, batchId: batch.batchId, status: batch.status };
       },
     },
     {
@@ -162,8 +287,20 @@ export function makeSessionsHandlers(deps: W1Deps): RegisteredHandler[] {
       schema: (p) => (typeof p?.batchId === "string" ? { ok: true } : { ok: false, message: "batchId required" }),
       handler: (p) => {
         if (typeof p?.batchId !== "string") return badParams("batchId required");
-        importProgress(p.batchId, "retrying", 0);
-        return { ok: true, batchId: p.batchId };
+        const batch = batches.get(p.batchId);
+        if (!batch) return notFound(`import batch not found: ${p.batchId}`);
+        if (batch.status === "running" || batch.status === "started") {
+          return { ok: false, error: { code: "handler-error", message: "this import batch is already running" } };
+        }
+        batch.status = "retrying";
+        batch.progress = 0;
+        batch.imported = 0;
+        batch.total = 0;
+        batch.warnings = [];
+        batch.error = undefined;
+        batchEvent(batch, "retrying", { imported: 0, total: 0 });
+        setImmediate(() => { void runLibraryScan(batch); });
+        return { ok: true, batchId: batch.batchId, status: batch.status };
       },
     },
     {
@@ -176,13 +313,35 @@ export function makeSessionsHandlers(deps: W1Deps): RegisteredHandler[] {
           ? { ok: true }
           : { ok: false, message: "canvasId and source required; engine optional string" },
       handler: async (p) => {
-        if (!validCanvas(p.canvasId) || typeof p.source !== "string") return badParams("canvasId and source required");
-        const batchId = `batch-${now().toString(36)}`;
+        if (!validCanvas(p.canvasId) || typeof p.source !== "string" || !p.source.trim()) return badParams("canvasId and non-empty source required");
+        if (libraryImport) return { ok: false, error: "a library scan is already running" };
+        const batchId = `batch-${now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
         const session = await db.session.create({
-          data: { canvasId: p.canvasId, engine: p.engine ?? "codex", title: `Import: ${p.source}`, messages: "[]" },
+          data: {
+            canvasId: p.canvasId,
+            externalId: `batch:${batchId}`,
+            engine: p.engine ?? "codex",
+            title: `Import: ${p.source}`,
+            messages: "[]",
+          },
         });
-        importProgress(batchId, "started", 0, { sessionId: session.id, source: p.source });
-        return { batchId, sessionId: session.id, status: "started" };
+        const batch: BatchRecord = {
+          batchId,
+          status: "started",
+          progress: 0,
+          sessionId: session.id,
+          source: p.source.trim(),
+          canvasId: p.canvasId,
+          engine: p.engine ?? "codex",
+          imported: 0,
+          total: 0,
+          warnings: [],
+        };
+        batches.set(batchId, batch);
+        batchEvent(batch, "started", { sessionId: session.id });
+        // The real scan runs in the background; status is read from the record.
+        setImmediate(() => { void runLibraryScan(batch); });
+        return { batchId, sessionId: session.id, status: batch.status };
       },
     },
     {
@@ -193,7 +352,9 @@ export function makeSessionsHandlers(deps: W1Deps): RegisteredHandler[] {
       schema: (p) => (typeof p?.batchId === "string" ? { ok: true } : { ok: false, message: "batchId required" }),
       handler: (p) => {
         if (typeof p?.batchId !== "string") return badParams("batchId required");
-        return { batchId: p.batchId, status: "completed", progress: 100 };
+        const batch = batches.get(p.batchId);
+        if (!batch) return notFound(`import batch not found: ${p.batchId}`);
+        return batchView(batch);
       },
     },
     {
@@ -205,9 +366,20 @@ export function makeSessionsHandlers(deps: W1Deps): RegisteredHandler[] {
         typeof p?.batchId === "string" && typeof p?.documentId === "string"
           ? { ok: true }
           : { ok: false, message: "batchId and documentId required" },
-      handler: (p) => {
+      handler: async (p) => {
         if (typeof p?.batchId !== "string" || typeof p?.documentId !== "string") return badParams("batchId and documentId required");
-        return { ok: true, batchId: p.batchId, documentId: p.documentId };
+        const batch = batches.get(p.batchId);
+        if (!batch) return notFound(`import batch not found: ${p.batchId}`);
+        const row = await db.session.findUnique({ where: { id: batch.sessionId } });
+        if (!row) return notFound(`session not found: ${batch.sessionId}`);
+        let meta: Record<string, unknown> = {};
+        try {
+          const parsed = JSON.parse(row.meta);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) meta = parsed;
+        } catch { /* damaged meta is replaced, never silently kept */ }
+        await db.session.update({ where: { id: batch.sessionId }, data: { meta: JSON.stringify({ ...meta, documentId: p.documentId }) } });
+        batch.documentId = p.documentId;
+        return { ok: true, batchId: batch.batchId, documentId: p.documentId };
       },
     },
     {
@@ -219,40 +391,7 @@ export function makeSessionsHandlers(deps: W1Deps): RegisteredHandler[] {
         p?.canvasId === undefined || validCanvas(p.canvasId)
           ? { ok: true }
           : { ok: false, message: "canvasId optional string" },
-      handler: async () => {
-        if (libraryImport) return { ok: false, error: "a library scan is already running" };
-        const abort = new AbortController();
-        libraryImport = { abort };
-        const warnings: string[] = [];
-        try {
-          const previous = readSessionLibrary();
-          const entries = new Map<string, LibraryEntry>();
-          for (const row of previous) entries.set(libraryEntryKey(row), row);
-          const warning = libraryWarningText();
-          if (warning) warnings.push(warning);
-          const discovered = discoverPortableSessions(defaultRoots(), new Set());
-          let added = 0;
-          for (const session of discovered) {
-            if (abort.signal.aborted) break;
-            const entry: LibraryEntry = {
-              sessionId: session.sessionId,
-              sourceId: session.harness,
-              title: session.title,
-              lastActive: session.lastActive,
-              harness: session.harness,
-              cwd: session.cwd,
-              sizeBytes: session.sizeBytes,
-            };
-            const key = libraryEntryKey(entry);
-            if (!entries.has(key)) added++;
-            entries.set(key, entry);
-          }
-          if (!abort.signal.aborted) writeSessionLibrary([...entries.values()]);
-          return { imported: added, total: entries.size, warnings, cancelled: abort.signal.aborted };
-        } finally {
-          libraryImport = null;
-        }
-      },
+      handler: async () => runLibraryScan(),
     },
     {
       kind: "bridge",
