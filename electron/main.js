@@ -22,9 +22,9 @@ const { existsSync } = require("fs");
 function realPath(p) {
   if (!app.isPackaged || !p) return p;
   const appPath = app.getAppPath(); // …/resources/app.asar
-  const marker = `${appPath.slice(0, -".asar".length)}/`;
-  if (!p.startsWith(marker)) return p;
-  const candidate = `${appPath}.unpacked/${p.slice(marker.length)}`;
+  const prefix = `${appPath}${path.sep}`;
+  if (!p.startsWith(prefix)) return p;
+  const candidate = `${appPath}.unpacked/${p.slice(prefix.length)}`;
   return existsSync(candidate) ? candidate : p;
 }
 
@@ -283,10 +283,18 @@ function ensurePackagedDatabase() {
   }
   try {
     fs.mkdirSync(dbDir, { recursive: true });
-    // The CLI is shipped unpacked; map the asar path to the real one.
-    const cli = realPath(require.resolve("prisma/build/index.js"));
+    // Run the JS CLI from inside the asar so its whole dependency tree
+    // (@prisma/config -> effect, @prisma/debug, …) resolves normally. Only the
+    // schema-engine child process needs a real path on disk, so point
+    // PRISMA_SCHEMA_ENGINE_BINARY at the unpacked engine.
+    const cli = require.resolve("prisma/build/index.js");
+    const enginesPkg = realPath(require.resolve("@prisma/engines/package.json"));
+    const enginesDir = path.dirname(enginesPkg);
+    const engineName = fs.readdirSync(enginesDir).find((f) => f.startsWith("schema-engine"));
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1", DATABASE_URL: `file:${dbFile}` };
+    if (engineName) env.PRISMA_SCHEMA_ENGINE_BINARY = path.join(enginesDir, engineName);
     const res = spawnSync(process.execPath, [cli, "db", "push", "--schema", schema, "--skip-generate"], {
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", DATABASE_URL: `file:${dbFile}` },
+      env,
       stdio: "ignore",
     });
     if (res.status !== 0) console.warn(`[main] prisma db push exited ${res.status}`);
