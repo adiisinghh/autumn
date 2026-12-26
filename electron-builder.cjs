@@ -81,8 +81,11 @@ module.exports = {
     // query engine and schema, so it is shipped as part of the app tree.
     "prisma/generated/**/*",
     // Optional native addons (the txcript search spike); must stay outside
-    // the asar via asarUnpack below.
+    // the asar via asarUnpack below. The cargo build tree is NOT shipped:
+    // `native/**/*` would otherwise pull in target/ (~540 MB of .rlib and
+    // build artifacts) — only the produced .node is wanted.
     "native/**/*",
+    "!native/**/target/**",
     // The runtime config the packaged app reads.
     "resources/**/*",
     "package.json",
@@ -111,6 +114,10 @@ module.exports = {
     // inside an asar.
     "prisma/generated/**/*.node",
     "prisma/generated/query_engine_bg.wasm",
+    // The optional Rust txcript addon is dlopen()ed by the backend, so it must
+    // live on the real disk, not inside app.asar (the **/*.node catch-all below
+    // also covers it — this entry documents the contract explicitly).
+    "native/**/*.node",
     "**/node_modules/node-pty/**/*",
     "**/node_modules/@prisma/engines/**/*",
     "**/node_modules/.prisma/**/*",

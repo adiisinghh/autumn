@@ -11,6 +11,28 @@ export interface NativeTxcript {
   searchTranscriptLines(text: string, pattern: string): string[];
   /** JSON in: {pattern, files:[{key,path}]}; JSON out: [{key,hits}]. */
   searchTranscriptFiles(input: string): string;
+  /** JSON in: roots + known ids; JSON out: the discovered sessions. */
+  discover(rootsJson: string, knownIdsJson: string): string;
+}
+
+export interface RootPaths {
+  claudeRoot: string;
+  codexRoot: string;
+  piRoot: string;
+  ampRoot: string;
+  grokRoot: string;
+}
+
+export interface NativeDiscoveredSession {
+  harness: string;
+  sessionId: string;
+  cwd: string | null;
+  cwdExists: boolean;
+  lastActive: number;
+  sizeBytes: number;
+  title: string;
+  tracked: boolean;
+  file?: string;
 }
 
 export interface NativeSearchSpec {
@@ -24,6 +46,30 @@ export interface NativeSearchResult {
 }
 
 let cached: NativeTxcript | null | undefined;
+
+const NATIVE_HARNESSES = new Set(["claude_code", "codex", "pi", "amp", "grok"]);
+
+/**
+ * Validate one native discovery row before it reaches the public wrapper.
+ * A single malformed row makes the whole native result unusable — the wrapper
+ * falls back to the TS reference instead of surfacing half-baked data.
+ */
+export function isNativeDiscoveredSession(value: unknown): value is NativeDiscoveredSession {
+  if (!value || typeof value !== "object") return false;
+  const row = value as Record<string, unknown>;
+  return (
+    typeof row.harness === "string" &&
+    NATIVE_HARNESSES.has(row.harness) &&
+    typeof row.sessionId === "string" &&
+    (row.cwd === null || typeof row.cwd === "string") &&
+    typeof row.cwdExists === "boolean" &&
+    typeof row.lastActive === "number" &&
+    typeof row.sizeBytes === "number" &&
+    typeof row.title === "string" &&
+    typeof row.tracked === "boolean" &&
+    (row.file === undefined || typeof row.file === "string")
+  );
+}
 
 function addonName(): string {
   if (process.platform === "win32") return "txcript.win32-x64-msvc.node";
@@ -50,6 +96,24 @@ export function loadTxcript(): NativeTxcript | null {
     cached = null;
   }
   return cached;
+}
+
+/** Discover portable sessions through the addon; null means use the TS path. */
+export function nativeDiscover(
+  native: NativeTxcript,
+  roots: RootPaths,
+  knownIds: Set<string>,
+): NativeDiscoveredSession[] | null {
+  try {
+    const raw = native.discover(JSON.stringify(roots), JSON.stringify([...knownIds]));
+    const parsed: unknown = JSON.parse(raw);
+    // Never let a malformed row escape into the wrapper's `.map` (which would
+    // throw on a null/non-object entry). One bad row poisons the whole result.
+    if (!Array.isArray(parsed) || !parsed.every(isNativeDiscoveredSession)) return null;
+    return parsed as NativeDiscoveredSession[];
+  } catch {
+    return null;
+  }
 }
 
 /** Whether a pattern can use the native ASCII matcher (TS keeps Unicode). */

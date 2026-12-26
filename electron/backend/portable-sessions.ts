@@ -40,7 +40,14 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 import { userDataDir } from "./store";
-import { isAsciiPattern, loadTxcript, nativeSearchFiles, type NativeSearchSpec } from "./txcript";
+import {
+  isAsciiPattern,
+  isNativeDiscoveredSession,
+  loadTxcript,
+  nativeDiscover,
+  nativeSearchFiles,
+  type NativeSearchSpec,
+} from "./txcript";
 
 // ---------------------------------------------------------------------------
 // the bounds
@@ -440,6 +447,9 @@ export interface PortableSession {
 const statEntry = (entry: StoreEntry): { mtimeMs: number; size: number } | null => {
   try {
     const st = statSync(sourcePrimaryPath(entry.harness, entry.file));
+    // Keep Node's fractional `mtimeMs` verbatim: the optional native addon
+    // mirrors this exact computation, so the TS reference and the native
+    // discovery path stay `deepStrictEqual` (see the parity tests).
     return { mtimeMs: st.mtimeMs, size: st.size };
   } catch {
     return null;
@@ -487,8 +497,8 @@ const toSession = (entry: StoreEntry, knownIds: Set<string>): PortableSession | 
   };
 };
 
-/** The `discoverPortableSessions`. */
-export function discoverPortableSessions(
+/** The TS reference implementation — kept for parity tests and fallback. */
+export function discoverPortableSessionsTs(
   roots: PortableRoots = defaultRoots(),
   knownIds: Set<string> = new Set(),
 ): PortableSession[] {
@@ -518,6 +528,44 @@ export function discoverPortableSessions(
   }
   results.sort((a, b) => b.lastActive - a.lastActive);
   return results.slice(0, RESULT_CAP);
+}
+
+/**
+ * The public discovery entry: native when the optional addon is installed,
+ * the TS reference otherwise. The result shape is unchanged.
+ */
+export function discoverPortableSessions(
+  roots: PortableRoots = defaultRoots(),
+  knownIds: Set<string> = new Set(),
+): PortableSession[] {
+  const native = loadTxcript();
+  if (native) {
+    try {
+      const found = nativeDiscover(native, roots, knownIds);
+      // `nativeDiscover` already validates every row; the extra guard and the
+      // catch make the wrapper bulletproof: no exception, no bad data ever
+      // escapes — both fall straight through to the TS reference.
+      if (found && found.every(isNativeDiscoveredSession)) {
+        return found.map(
+          (s) =>
+            ({
+              harness: s.harness as PortableSession["harness"],
+              sessionId: s.sessionId,
+              cwd: s.cwd,
+              cwdExists: s.cwdExists,
+              lastActive: s.lastActive,
+              sizeBytes: s.sizeBytes,
+              title: s.title,
+              tracked: s.tracked,
+              ...(s.file ? { file: s.file } : {}),
+            }) satisfies PortableSession,
+        );
+      }
+    } catch {
+      /* the addon is optional; fall through to the TS path */
+    }
+  }
+  return discoverPortableSessionsTs(roots, knownIds);
 }
 
 /** The matching lines of a transcript (the `txcript` search). */

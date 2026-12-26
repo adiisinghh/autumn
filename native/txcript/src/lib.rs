@@ -7,6 +7,8 @@
 
 #![deny(clippy::all)]
 
+mod discover;
+
 use napi_derive::napi;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -62,13 +64,25 @@ fn contains_ascii_ci(haystack: &[u8], needle: &[u8]) -> bool {
     false
 }
 
-fn hits_in(text: &str, needle: &[u8]) -> Vec<String> {
+/// Match `line.toLowerCase().includes(needle)` from `portable-sessions.ts`.
+///
+/// The ASCII fast path avoids allocating for ordinary lines; non-ASCII lines
+/// must use full Unicode lowercasing because JS folds characters such as
+/// U+0130 (`İ` → `i̇`, which then contains ASCII `"i"`) and U+212A (`K` → `k`).
+/// ASCII-only case folding silently misses those lines.
+fn hits_in(text: &str, needle: &str) -> Vec<String> {
     let mut hits = Vec::new();
+    let bytes = needle.as_bytes();
     for raw in text.split('\n') {
         if raw.trim().is_empty() {
             continue;
         }
-        if contains_ascii_ci(raw.as_bytes(), needle) {
+        let matched = if raw.is_ascii() {
+            contains_ascii_ci(raw.as_bytes(), bytes)
+        } else {
+            raw.to_lowercase().contains(needle)
+        };
+        if matched {
             hits.push(raw.to_string());
             if hits.len() >= HIT_LIMIT {
                 break;
@@ -81,7 +95,7 @@ fn hits_in(text: &str, needle: &[u8]) -> Vec<String> {
 /// Exact TS parity helper: `searchTranscriptLines(text, pattern)`.
 #[napi(js_name = "searchTranscriptLines")]
 pub fn search_transcript_lines(text: String, pattern: String) -> Vec<String> {
-    let needle = pattern.trim().to_ascii_lowercase().into_bytes();
+    let needle = pattern.trim().to_lowercase();
     if needle.is_empty() {
         return Vec::new();
     }
@@ -96,7 +110,7 @@ pub fn search_transcript_files(input_json: String) -> String {
         pattern: String::new(),
         files: Vec::new(),
     });
-    let needle = input.pattern.trim().to_ascii_lowercase().into_bytes();
+    let needle = input.pattern.trim().to_lowercase();
     if needle.is_empty() {
         return "[]".to_string();
     }
@@ -122,6 +136,12 @@ pub fn search_transcript_files(input_json: String) -> String {
     serde_json::to_string(&results).unwrap_or_else(|_| "[]".to_string())
 }
 
+/// Discover portable sessions with parallel stat + parsing.
+#[napi(js_name = "discover")]
+pub fn discover(roots_json: String, known_ids_json: String) -> String {
+    discover::discover_json(&roots_json, &known_ids_json)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,5 +158,31 @@ mod tests {
         let text = "alpha\n\nNeedle here\nother\nNEEDLE again\n";
         let hits = search_transcript_lines(text.to_string(), "needle".to_string());
         assert_eq!(hits, vec!["Needle here", "NEEDLE again"]);
+    }
+
+    #[test]
+    fn unicode_lowercase_parity_with_js() {
+        // Expected values from `String.prototype.toLowerCase()` in Node 24.
+        // U+0130 folds to `i\u{307}` (contains ASCII "i"), U+212A folds to "k",
+        // and Greek final sigma is context-sensitive.
+        assert_eq!("İ".to_lowercase(), "i\u{307}");
+        assert_eq!("İSTANBUL".to_lowercase(), "i\u{307}stanbul");
+        assert_eq!("K".to_lowercase(), "k");
+        assert_eq!("ΟΔΥΣΣΕΥΣ".to_lowercase(), "οδυσσευς");
+        assert_eq!("ⅰ".to_lowercase(), "ⅰ");
+
+        let text = "İ needle\nKelvin\nΟΔΥΣΣΕΥΣ\nⅰ needle\nplain needle\n";
+        assert_eq!(
+            search_transcript_lines(text.to_string(), "i".to_string()),
+            vec!["İ needle", "Kelvin", "plain needle"]
+        );
+        assert_eq!(
+            search_transcript_lines(text.to_string(), "k".to_string()),
+            vec!["Kelvin"]
+        );
+        assert_eq!(
+            search_transcript_lines(text.to_string(), "υσ".to_string()),
+            vec!["ΟΔΥΣΣΕΥΣ"]
+        );
     }
 }

@@ -52,10 +52,33 @@ check(
   (builderConfig.extraResources ?? []).some((r) => r.from === ".next/standalone"),
 );
 check(
-  "the optional native addon tree ships and is unpacked",
-  (builderConfig.files ?? []).some((f) => typeof f === "string" && f.includes("native/**")) &&
-    (builderConfig.asarUnpack ?? []).some((p) => p.includes("*.node")),
-  "native/**/* + **/*.node",
+  "the optional native addon tree ships",
+  (builderConfig.files ?? []).some((f) => typeof f === "string" && f.includes("native/**")),
+  "native/**/*",
+);
+// `native/**/*` also matches cargo's target/ tree — ~540 MB of .rlib and build
+// artifacts for a 2 MB addon. electron-builder only drops .o/.a by extension
+// and never reads .gitignore, so the exclusion has to be explicit.
+check(
+  "the cargo build tree is excluded (only the produced .node ships)",
+  (builderConfig.files ?? []).some(
+    (f) => typeof f === "string" && f.startsWith("!") && /target/.test(f),
+  ),
+  "!native/**/target/**",
+);
+check(
+  "native .node files are unpacked from the asar",
+  (builderConfig.asarUnpack ?? []).some((p) => p.includes("native/**") && p.includes(".node")) &&
+    (builderConfig.asarUnpack ?? []).some((p) => p === "**/*.node"),
+  "native/**/*.node + **/*.node",
+);
+// cargo builds a platform-specific cdylib on each runner; the copy script must
+// name a loadable .node for every OS in the build matrix.
+const copyTxcript = readFileSync(join(root, "scripts", "copy-txcript.mjs"), "utf8");
+check(
+  "copy-txcript names the addon for linux/darwin/win32",
+  ["linux", "darwin", "win32"].every((os) => copyTxcript.includes(os)),
+  "linux-x64-gnu / darwin-<arch> / win32-x64-msvc",
 );
 
 console.log("[pack:check] 2. the icon");

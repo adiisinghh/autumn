@@ -17,6 +17,7 @@ const { useTempUserData } = require("./store.ts");
 const {
   defaultRoots,
   discoverPortableSessions,
+  discoverPortableSessionsTs,
   searchPortableSessions,
   searchTranscriptLines,
   folderFacts,
@@ -37,6 +38,12 @@ const {
   fallbackTitle,
   PORTABLE_HARNESSES,
 } = require("./portable-sessions.ts");
+const {
+  loadTxcript,
+  nativeDiscover,
+  nativeSearchFiles,
+  isAsciiPattern,
+} = require("./txcript.ts");
 
 const CLAUDE_UUID = "11111111-2222-3333-4444-555555555555";
 const CODEX_UUID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
@@ -121,6 +128,85 @@ beforeEach(() => {
 });
 
 // ---------------------------------------------------------------------------
+// native/TS parity helpers
+// ---------------------------------------------------------------------------
+
+const rootsOf = (stores) => ({
+  claudeRoot: stores.claudeRoot,
+  codexRoot: stores.codexRoot,
+  piRoot: stores.piRoot,
+  ampRoot: stores.ampRoot,
+  grokRoot: stores.grokRoot,
+});
+
+/** Append a >300-char matching line and an uppercase-accented line to Claude. */
+function withExtraHits(stores) {
+  const file = path.join(stores.claudeRoot, "projects", "-home-user-proj", `${CLAUDE_UUID}.jsonl`);
+  fs.appendFileSync(file, `\nneedle ${"L".repeat(400)}\nUnicode CAFÉ needle\n`, "utf8");
+  return stores;
+}
+
+const HIT_LINE_CAP = 300;
+const capHit = (line) => (line.length > HIT_LINE_CAP ? `${line.slice(0, HIT_LINE_CAP)} …` : line);
+const metaHit = (s, q) =>
+  s.title.toLowerCase().includes(q) ||
+  (s.cwd ?? "").toLowerCase().includes(q) ||
+  s.sessionId.toLowerCase().includes(q);
+
+/** The TS reference path, computed only from exported TS functions + real files. */
+function tsReferenceSearch(pattern, roots, known) {
+  const all = discoverPortableSessionsTs(roots, known);
+  const q = pattern.trim().toLowerCase();
+  if (!q) return all.map((s) => ({ ...s, hits: [] }));
+  const out = [];
+  let opened = 0;
+  for (const s of all) {
+    let hits = [];
+    if (opened < 60 && s.sizeBytes <= 1_500_000 && s.file) {
+      opened++;
+      try {
+        hits = searchTranscriptLines(fs.readFileSync(s.file, "utf8"), pattern).slice(0, 3).map(capHit);
+      } catch {
+        hits = [];
+      }
+    }
+    if (hits.length || metaHit(s, q)) out.push({ ...s, hits });
+  }
+  return out;
+}
+
+/** The native path, computed only from the exported native helpers. */
+function nativeReferenceSearch(pattern, roots, known, native) {
+  const raw = nativeDiscover(native, roots, known);
+  assert.ok(raw && Array.isArray(raw), "the addon returned a discovery array");
+  const all = raw.map((s) => ({
+    harness: s.harness,
+    sessionId: s.sessionId,
+    cwd: s.cwd,
+    cwdExists: s.cwdExists,
+    lastActive: s.lastActive,
+    sizeBytes: s.sizeBytes,
+    title: s.title,
+    tracked: s.tracked,
+    ...(s.file ? { file: s.file } : {}),
+  }));
+  const q = pattern.trim().toLowerCase();
+  if (!q) return all.map((s) => ({ ...s, hits: [] }));
+  const specs = [];
+  for (const s of all) {
+    if (specs.length >= 60 || s.sizeBytes > 1_500_000 || !s.file) continue;
+    specs.push({ key: `${s.harness}:${s.sessionId}`, path: s.file });
+  }
+  const byKey = new Map(nativeSearchFiles(native, pattern, specs).map((r) => [r.key, r.hits]));
+  const out = [];
+  for (const s of all) {
+    const hits = (byKey.get(`${s.harness}:${s.sessionId}`) ?? []).slice(0, 3).map(capHit);
+    if (hits.length || metaHit(s, q)) out.push({ ...s, hits });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 // the roots
 // ---------------------------------------------------------------------------
 
@@ -201,6 +287,60 @@ test("the per-harness file readers follow the layouts", () => {
   assert.deepEqual(claudeFiles("/nope/nothing"), []);
 });
 
+test("the TS reference deep-equals the native discovery path for all five layouts", () => {
+  const roots = rootsOf(makeStores());
+  const known = new Set([CLAUDE_UUID]);
+  const fromTs = discoverPortableSessionsTs(roots, known);
+  assert.equal(fromTs.length, 5, "all five harness layouts were discovered");
+  assert.deepEqual(
+    [...new Set(fromTs.map((s) => s.harness))].sort(),
+    ["amp", "claude_code", "codex", "grok", "pi"],
+  );
+  // The public wrapper is the native path whenever the addon is installed.
+  // When it is absent, assert honestly that the wrapper still equals the TS
+  // reference — that is the whole point of the fallback.
+  const native = loadTxcript();
+  assert.deepEqual(discoverPortableSessions(roots, known), fromTs);
+  if (!native) return; // addon not built on this machine: skip native assertions
+  const raw = nativeDiscover(native, roots, known);
+  assert.ok(raw && Array.isArray(raw), "the addon returned the discovered sessions");
+  const mapped = raw.map((s) => ({
+    harness: s.harness,
+    sessionId: s.sessionId,
+    cwd: s.cwd,
+    cwdExists: s.cwdExists,
+    lastActive: s.lastActive,
+    sizeBytes: s.sizeBytes,
+    title: s.title,
+    tracked: s.tracked,
+    ...(s.file ? { file: s.file } : {}),
+  }));
+  assert.deepEqual(mapped, fromTs, "direct native discovery matches the TS reference");
+});
+
+test("native discovery rejects malformed addon data and the wrapper never throws", () => {
+  const roots = { claudeRoot: "/c", codexRoot: "/x", piRoot: "/p", ampRoot: "/a", grokRoot: "/g" };
+  const base = { searchTranscriptLines: () => [], searchTranscriptFiles: () => "[]" };
+  const bad = [
+    { ...base, discover: () => "not json" },
+    { ...base, discover: () => JSON.stringify({ sessions: [] }) },
+    { ...base, discover: () => JSON.stringify([null]) },
+    { ...base, discover: () => JSON.stringify([{ harness: "claude_code" }]) },
+    {
+      ...base,
+      discover: () =>
+        JSON.stringify([
+          { harness: "bogus", sessionId: "x", cwd: null, cwdExists: false, lastActive: 1, sizeBytes: 1, title: "t", tracked: false, file: "f" },
+        ]),
+    },
+    { ...base, discover: () => { throw new Error("addon crashed"); } },
+  ];
+  for (const addon of bad) {
+    assert.equal(nativeDiscover(addon, roots, new Set()), null, "bad data is rejected, not thrown");
+  }
+  assert.ok(Array.isArray(discoverPortableSessionsTs(roots, new Set())), "the TS path is unaffected");
+});
+
 // ---------------------------------------------------------------------------
 // the search
 // ---------------------------------------------------------------------------
@@ -233,7 +373,6 @@ test("searchTranscriptLines returns the matching lines", () => {
 });
 
 test("the native txcript helper matches the TS line matcher when installed", () => {
-  const { loadTxcript } = require("./txcript.ts");
   const native = loadTxcript();
   if (!native) return; // the optional addon is not built on this machine
   for (const [text, pattern] of [
@@ -247,6 +386,41 @@ test("the native txcript helper matches the TS line matcher when installed", () 
       `parity for ${pattern}`,
     );
   }
+});
+
+test("full search results match on the TS and native paths, including the 300-char cap", async () => {
+  const roots = rootsOf(withExtraHits(makeStores()));
+  const known = new Set([CLAUDE_UUID]);
+  const pattern = "needle";
+  const fromTs = tsReferenceSearch(pattern, roots, known);
+  const claude = fromTs.find((s) => s.harness === "claude_code");
+  assert.ok(
+    claude.hits.some((h) => h.length > HIT_LINE_CAP && h.endsWith(" …")),
+    "a matching line longer than 300 chars is capped",
+  );
+
+  const native = loadTxcript();
+  // Production `searchPortableSessions` is the native path when the addon is
+  // installed; with it absent it already IS the TS path. No env toggling, no
+  // cache hacking — just compare against the explicitly-built references.
+  assert.deepEqual(await searchPortableSessions(pattern, roots, known), fromTs);
+  if (!native) return; // honest skip: no addon, so no native assertions
+  assert.equal(isAsciiPattern(pattern), true, "an ASCII pattern may use the native matcher");
+  assert.deepEqual(nativeReferenceSearch(pattern, roots, known, native), fromTs, "native helpers match the TS reference");
+});
+
+test("Unicode patterns stay on the TS path (the native matcher is ASCII-only)", async () => {
+  assert.equal(isAsciiPattern("needle"), true);
+  assert.equal(isAsciiPattern(" needle "), true);
+  assert.equal(isAsciiPattern("café"), false);
+  assert.equal(isAsciiPattern("日本語"), false);
+  // Functional proof: TS lowercases non-ASCII, so an uppercase accented
+  // needle still matches. The native ascii-case matcher would NOT fold É,
+  // so this only passes because "café" is routed to the TS line matcher.
+  const roots = rootsOf(withExtraHits(makeStores()));
+  const result = await searchPortableSessions("café", roots, new Set());
+  const claude = result.find((s) => s.harness === "claude_code");
+  assert.ok(claude && claude.hits.some((h) => h.includes("CAFÉ")), "the accented hit came from the TS path");
 });
 
 // ---------------------------------------------------------------------------

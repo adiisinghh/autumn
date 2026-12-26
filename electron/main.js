@@ -211,6 +211,9 @@ if (startCoreServer) {
 // renderer -> facade -> autumn:invoke -> registry -> handler -> envelope.
 // (Native folder picker; the legacy openFileDialog member keeps working above
 //  until Wave 1 re-points the UI at `projects.pickFolder`.)
+// The backend registers a headless `not-implemented` stub for this id so the
+// contract is complete without Electron; replace it with the real OS dialog.
+registry.unregister("bridge", "projects.pickFolder");
 registry.register(
   "bridge",
   "projects.pickFolder",

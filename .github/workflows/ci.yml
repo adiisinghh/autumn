@@ -4,6 +4,9 @@
 # platform gets the RIGHT native binaries:
 #   * the Prisma query engine is platform-specific  → generated on the runner
 #   * node-pty's prebuilt .node is platform-specific → unpacked from the runner
+#   * the Rust txcript addon is platform-specific    → cargo-built on the runner
+#     (mac is cross-built to x86_64-apple-darwin to match --mac --x64, since
+#     macos-latest runners are arm64 — otherwise the x64 app falls back to TS)
 #   * the Remotion CLI ships the host's compositor   → the host's binary
 #
 # A tag (v*) additionally publishes the installers as a GitHub Release with
@@ -37,6 +40,28 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+
+      # The txcript addon is a cdylib built from Rust for THIS runner, like
+      # node-pty/Prisma. Build it before the tests so the native search path is
+      # exercised (and so the packaging contract sees the .node).
+      - name: install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+      - name: cache cargo registry/target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/txcript/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('native/txcript/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-
+      - name: txcript unit tests
+        run: npm run txcript:test
+      - name: build native txcript addon
+        run: |
+          cargo build --release --manifest-path native/txcript/Cargo.toml
+          npm run txcript:copy
+
       - name: type check (electron/ must be clean)
         run: node scripts/check-types.mjs
       - name: tests
@@ -60,14 +85,17 @@ jobs:
             label: windows
             flags: --win --x64
             artifact: release/*.exe
+            cargoTarget: ""
           - os: macos-latest
             label: macos
             flags: --mac --x64
             artifact: release/*.dmg
+            cargoTarget: x86_64-apple-darwin
           - os: ubuntu-22.04
             label: linux
             flags: --linux --x64
             artifact: release/*.AppImage
+            cargoTarget: ""
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -86,6 +114,39 @@ jobs:
           restore-keys: electron-${{ matrix.label }}-
 
       - run: npm ci
+
+      # The native addon is platform-specific → build it on EACH runner, exactly
+      # like node-pty and the Prisma engine. cargo test + release build, then
+      # copy the cdylib into native/txcript as the .node the loader expects.
+      - name: install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+      - name: cache cargo registry/target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/txcript/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('native/txcript/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-
+      - name: txcript unit tests
+        run: npm run txcript:test
+      - name: build native txcript addon
+        # bash is present on every runner (Git Bash on Windows), so the same
+        # target-conditional logic works on all three OSes.
+        shell: bash
+        env:
+          CARGO_TARGET: ${{ matrix.cargoTarget }}
+        run: |
+          args=()
+          if [ -n "$CARGO_TARGET" ]; then
+            # macos-latest is arm64 but the installer is x64 — build/copy the
+            # addon for x64 so the loader finds txcript.darwin-x64.node.
+            rustup target add "$CARGO_TARGET"
+            args+=(--target "$CARGO_TARGET")
+          fi
+          cargo build --release --manifest-path native/txcript/Cargo.toml "${args[@]}"
+          node scripts/copy-txcript.mjs "$CARGO_TARGET"
 
       # The build needs the Prisma client (generated) and the packaging
       # keep-list (computed from the installed tree).
